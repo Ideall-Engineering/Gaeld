@@ -11,6 +11,7 @@ use App\Domains\Projects\Enums\AllocationSource;
 use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\AcquisitionSkip;
 use App\Domains\Projects\Models\Project;
+use App\Domains\Projects\Models\PurchaseSuggestion;
 use App\Domains\Projects\Support\Carrier;
 use App\Support\Money;
 use Illuminate\Support\Collection;
@@ -203,6 +204,10 @@ class PurchaseCarrierService
                 $entry = JournalEntry::withoutGlobalScopes()->findOrFail($entryId);
                 $this->release($entry, $row, $userId);
                 $this->apply($organizationId, $entry, $row, $target, $userId);
+                // Decided: a suggestion has done its work.
+                if (! $target->is(Carrier::OPEN)) {
+                    PurchaseSuggestion::withoutGlobalScopes()->where('journal_entry_id', $entry->id)->get()->each->delete();
+                }
 
                 activity()
                     ->performedOn($entry)
@@ -426,7 +431,7 @@ class PurchaseCarrierService
      * @param  list<string>  $values
      * @return array<string, array{label: string, sort: string}>
      */
-    private function labels(string $organizationId, array $values): array
+    public function labels(string $organizationId, array $values): array
     {
         $carriers = collect($values)->map(fn (string $v) => Carrier::parse($v))->filter();
         $jobs = Project::withoutGlobalScopes()

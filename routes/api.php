@@ -201,6 +201,8 @@ Route::middleware(['auth:sanctum', 'api-org', HandleApiIdempotency::class, LogOr
         Route::post('/acquisitions', [AcquisitionApiController::class, 'store'])->name('api.acquisitions.store');
         Route::post('/acquisitions/skips', [AcquisitionController::class, 'skip'])->name('api.acquisitions.skip');
         Route::get('/acquisitions/unassigned', [AcquisitionApiController::class, 'unassigned'])->name('api.acquisitions.unassigned');
+        Route::put('/acquisitions/unassigned/{journalEntry}/suggestion', [AcquisitionApiController::class, 'suggest'])->whereUuid('journalEntry')->name('api.acquisitions.suggestion.update');
+        Route::delete('/acquisitions/unassigned/{journalEntry}/suggestion', [AcquisitionApiController::class, 'forget'])->whereUuid('journalEntry')->name('api.acquisitions.suggestion.destroy');
         Route::get('/acquisitions/people', [AcquisitionApiController::class, 'people'])->name('api.acquisitions.people');
         Route::put('/projects/{project}/shares', [ProjectApiController::class, 'shares'])->name('api.projects.shares');
         Route::put('/budget-groups/{budgetGroup}/people', [BudgetGroupApiController::class, 'people'])->name('api.budget-groups.people');

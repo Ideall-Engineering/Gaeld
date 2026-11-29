@@ -3420,6 +3420,7 @@ return [
     'steering_general_job' => 'booked only',
     'acquisition_from_receipt' => 'Linked to receipt',
     'acquisition_unassigned_title' => ':count receipts without a decision',
+    'purchase_suggestion_not_open' => 'This purchase is not open.',
     'purchase_carrier_not_a_purchase' => ':entry is not a purchase.',
     'purchase_carrier_invalid' => 'Invalid choice for :entry.',
     'purchase_carrier_locked_returned' => ':entry has a return: please change it in the acquisition.',

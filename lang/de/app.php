@@ -3357,6 +3357,7 @@ return [
     'steering_general_job' => 'nur Gebuchtes',
     'acquisition_from_receipt' => 'Verknüpft mit Beleg',
     'acquisition_unassigned_title' => ':count Belege ohne Entscheid',
+    'purchase_suggestion_not_open' => 'Dieser Einkauf ist nicht offen.',
     'purchase_carrier_not_a_purchase' => ':entry ist kein Einkauf.',
     'purchase_carrier_invalid' => 'Ungültige Zuweisung für :entry.',
     'purchase_carrier_locked_returned' => ':entry hat eine Rückgabe: bitte in der Anschaffung ändern.',

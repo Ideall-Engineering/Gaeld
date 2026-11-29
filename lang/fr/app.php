@@ -3365,6 +3365,7 @@ return [
     'steering_general_job' => 'uniquement le comptabilisé',
     'acquisition_from_receipt' => 'Lié à la pièce',
     'acquisition_unassigned_title' => ':count pièces sans décision',
+    'purchase_suggestion_not_open' => 'Cet achat n’est pas ouvert.',
     'purchase_carrier_not_a_purchase' => ':entry n’est pas un achat.',
     'purchase_carrier_invalid' => 'Choix invalide pour :entry.',
     'purchase_carrier_locked_returned' => ':entry a un retour: veuillez le modifier dans l’acquisition.',

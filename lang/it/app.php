@@ -3361,6 +3361,7 @@ return [
     'steering_general_job' => 'solo quanto registrato',
     'acquisition_from_receipt' => 'Collegato al giustificativo',
     'acquisition_unassigned_title' => ':count giustificativi senza decisione',
+    'purchase_suggestion_not_open' => 'Questo acquisto non è aperto.',
     'purchase_carrier_not_a_purchase' => ':entry non è un acquisto.',
     'purchase_carrier_invalid' => 'Scelta non valida per :entry.',
     'purchase_carrier_locked_returned' => ':entry ha un reso: modificarlo nell’acquisto.',
