@@ -6,6 +6,7 @@ use App\Domains\Accounting\DTOs\JournalLineData;
 use App\Domains\Accounting\Services\LedgerService;
 use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\DTOs\LineAllocationData;
+use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\AcquisitionSkip;
 use App\Domains\Projects\Services\AcquisitionReceiptCheckService;
 use App\Domains\Projects\Services\AcquisitionService;
@@ -142,7 +143,7 @@ class PurchaseCarrierTest extends TestCase
     }
 
     /** @param  list<Employee>  $people */
-    private function acquire(string $entryId, array $people, string $net, string $quantity = '1'): \App\Domains\Projects\Models\Acquisition
+    private function acquire(string $entryId, array $people, string $net, string $quantity = '1'): Acquisition
     {
         $share = bcdiv('100', (string) count($people), 4);
 

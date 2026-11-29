@@ -58,7 +58,9 @@ class PurchaseSuggestionService
 
         $found = [];
         foreach ($open as $row) {
-            $hasAssets = collect($row['accounts'])->contains(fn (string $code) => preg_match('/^1[5-7]/', $code) === 1);
+            /** @var list<string> $accounts */
+            $accounts = $row['accounts'];
+            $hasAssets = collect($accounts)->contains(fn (string $code) => preg_match('/^1[5-7]/', $code) === 1);
             $valid = fn (?Carrier $c): bool => $c !== null && match ($c->type) {
                 Carrier::JOB => ! $hasAssets && isset($jobs[$c->id]),
                 Carrier::PERSON => $people->has($c->id),
@@ -67,14 +69,14 @@ class PurchaseSuggestionService
             };
             $text = (string) ($row['description'] ?? '');
             $own = $stored->get($row['journal_entry_id']);
-            $fromHistory = $history[AllocationSuggestionService::textKey($this->accountsKey($row['accounts']), $text)] ?? null;
+            $fromHistory = $history[AllocationSuggestionService::textKey($this->accountsKey($accounts), $text)] ?? null;
             $named = $this->named($text, $people);
 
             $suggestion = match (true) {
                 $own !== null && $valid($own->carrier()) => [$own->carrier(), 'stored', $own->reason, $own->author],
                 $fromHistory !== null && $valid($fromHistory) => [$fromHistory, 'history', null, null],
                 $named !== null => [Carrier::person($named), 'name', null, null],
-                ! $hasAssets && collect($row['accounts'])->every(fn (string $code) => isset($blockAccounts[$code])) => [Carrier::general(), 'block', null, null],
+                ! $hasAssets && collect($accounts)->every(fn (string $code) => isset($blockAccounts[$code])) => [Carrier::general(), 'block', null, null],
                 default => null,
             };
             if ($suggestion !== null) {
@@ -134,7 +136,7 @@ class PurchaseSuggestionService
     /**
      * Active people who have not left, by id, with their names in lower case.
      *
-     * @return Collection<string, list<string>>
+     * @return Collection<array-key, list<string>>
      */
     private function present(string $organizationId): Collection
     {
@@ -144,16 +146,21 @@ class PurchaseSuggestionService
             ->whereNull('deleted_at')
             ->where(fn ($q) => $q->whereNull('exit_date')->orWhereDate('exit_date', '>=', now()->toDateString()))
             ->get(['id', 'first_name', 'last_name'])
-            ->mapWithKeys(fn (Employee $e) => [$e->id => array_values(array_filter(
-                [mb_strtolower(trim((string) $e->first_name)), mb_strtolower(trim((string) $e->last_name))],
-                fn (string $name) => mb_strlen($name) >= self::MIN_NAME,
-            ))]);
+            ->mapWithKeys(function (Employee $e): array {
+                /** @var list<string> $names */
+                $names = array_values(array_filter(
+                    [mb_strtolower(trim((string) $e->first_name)), mb_strtolower(trim((string) $e->last_name))],
+                    fn (string $name) => mb_strlen($name) >= self::MIN_NAME,
+                ));
+
+                return [$e->id => $names];
+            });
     }
 
     /**
      * The one person whose first or last name stands in the text as a word.
      *
-     * @param  Collection<string, list<string>>  $people
+     * @param  Collection<array-key, list<string>>  $people
      */
     private function named(string $text, Collection $people): ?string
     {

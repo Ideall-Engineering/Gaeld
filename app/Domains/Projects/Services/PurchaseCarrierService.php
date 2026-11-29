@@ -141,13 +141,15 @@ class PurchaseCarrierService
      * The purchases of a year: the open ones, the others grouped by carrier,
      * and a control that the groups add up to all purchases.
      *
-     * @return array{open: list<array<string, mixed>>, groups: list<array<string, mixed>>, control: array<string, string>}
+     * @return array<string, mixed>
      */
     public function overview(string $organizationId, int $year): array
     {
         $rows = collect($this->purchases($organizationId, "{$year}-01-01", "{$year}-12-31"));
         $byCarrier = $rows->where('carrier', '!=', Carrier::OPEN)->groupBy('carrier');
-        $labels = $this->labels($organizationId, $byCarrier->keys()->all());
+        /** @var list<string> $values */
+        $values = array_values(array_map('strval', $byCarrier->keys()->all()));
+        $labels = $this->labels($organizationId, $values);
 
         $groups = $byCarrier->map(fn (Collection $group, string $value) => [
             'carrier' => $value,
@@ -158,7 +160,9 @@ class PurchaseCarrierService
             'sort' => $labels[$value]['sort'],
         ])->sortBy('sort')->map(fn (array $g) => collect($g)->except('sort')->all())->values()->all();
 
-        $control = ['total' => $this->purchaseTotal($rows->pluck('journal_entry_id')->all())];
+        /** @var list<string> $ids */
+        $ids = array_values(array_map('strval', $rows->pluck('journal_entry_id')->all()));
+        $control = ['total' => $this->purchaseTotal($ids)];
         foreach ([Carrier::JOB, Carrier::PERSON, Carrier::GENERAL, Carrier::OPEN, Carrier::SPLIT] as $type) {
             $control[$type] = $rows->filter(fn (array $r) => Carrier::parse($r['carrier'])?->type === $type)
                 ->reduce(fn (string $sum, array $r) => Money::add($sum, $r['net']), '0.00');
@@ -267,7 +271,7 @@ class PurchaseCarrierService
     private function release(JournalEntry $entry, array $row, ?int $userId): void
     {
         if ($row['acquisition_id'] !== null) {
-            Acquisition::withoutGlobalScopes()->findOrFail($row['acquisition_id'])->delete();
+            Acquisition::withoutGlobalScopes()->whereKey($row['acquisition_id'])->firstOrFail()->delete();
         }
         $allocated = DB::table('line_allocations')->whereIn('transaction_line_id', $row['cost_lines'])->distinct()->pluck('transaction_line_id');
         if ($allocated->isNotEmpty()) {
@@ -284,10 +288,12 @@ class PurchaseCarrierService
      */
     private function apply(string $organizationId, JournalEntry $entry, array $row, Carrier $target, ?int $userId): void
     {
+        /** @var list<int> $costLines */
+        $costLines = $row['cost_lines'];
         match ($target->type) {
             Carrier::JOB => $this->allocations->replaceForEntry(
                 $entry,
-                collect($row['cost_lines'])->mapWithKeys(fn (int $id) => [$id => [new LineAllocationData(projectId: (int) $target->id, employeeId: null, source: AllocationSource::Bulk)]])->all(),
+                collect($costLines)->mapWithKeys(fn (int $id) => [$id => [new LineAllocationData(projectId: (int) $target->id, employeeId: null, source: AllocationSource::Bulk)]])->all(),
                 AllocationSource::Bulk,
                 $userId,
             ),
@@ -311,7 +317,7 @@ class PurchaseCarrierService
         $count = count($people);
         $share = bcdiv('100', (string) $count, 4);
         $shares = [];
-        foreach (array_values($people) as $index => $id) {
+        foreach ($people as $index => $id) {
             $shares[] = ['employee_id' => $id, 'share' => $index === $count - 1 ? bcsub('100', bcmul($share, (string) ($count - 1), 4), 4) : $share];
         }
         $item = trim((string) $row['description']) !== '' ? (string) $row['description'] : (string) ($row['reference'] ?? __('app.purchase_carrier_general'));
@@ -342,9 +348,10 @@ class PurchaseCarrierService
             ->where('is_active', true)
             ->whereNull('deleted_at');
 
-        $owners = $active()->whereIn('id', $named)->orderBy('id')->pluck('id')->all();
+        $ids = fn ($query): array => array_values(array_map('strval', $query->orderBy('id')->pluck('id')->all()));
+        $owners = $ids($active()->whereIn('id', $named));
 
-        return $owners !== [] ? $owners : $active()->orderBy('id')->pluck('id')->all();
+        return $owners !== [] ? $owners : $ids($active());
     }
 
     /**

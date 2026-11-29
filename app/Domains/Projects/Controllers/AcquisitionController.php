@@ -10,6 +10,8 @@ use App\Domains\Projects\Queries\ProjectQuery;
 use App\Domains\Projects\Requests\AcquisitionRequest;
 use App\Domains\Projects\Services\AcquisitionReceiptCheckService;
 use App\Domains\Projects\Services\AcquisitionService;
+use App\Domains\Projects\Services\PurchaseCarrierService;
+use App\Domains\Projects\Services\PurchaseSuggestionService;
 use App\Http\Controllers\Concerns\AnswersApiCalls;
 use App\Http\Controllers\Controller;
 use App\Support\CsvExportService;
@@ -43,8 +45,8 @@ class AcquisitionController extends Controller
             'overview' => $acquisitions->overview($currentOrg->id(), $year, $filters['employee_id'] ?? null, $filters['status'] ?? null),
             // Receipts whose articles no longer match them, as after a credit note.
             'mismatches' => $check->mismatches($currentOrg->id(), $year),
-            // Purchases nobody has said yet whether they are an acquisition.
-            'unassigned' => $check->unassigned($currentOrg->id(), $year),
+            // Spec 014: who bears each purchase, open ones with a suggestion.
+            'purchases' => $this->purchases($currentOrg->id(), $year),
             // A purchase that is no acquisition goes to its job right here.
             'projects' => ProjectQuery::options(),
             'employees' => ProjectQuery::employeeOptions(),
@@ -55,6 +57,20 @@ class AcquisitionController extends Controller
                 'allocate' => $request->user()?->can('allocate', Project::class) ?? false,
             ],
         ]);
+    }
+
+    /**
+     * The purchases of the year by carrier, the open ones with a suggestion.
+     *
+     * @return array<string, mixed>
+     */
+    private function purchases(string $organizationId, int $year): array
+    {
+        $overview = app(PurchaseCarrierService::class)->overview($organizationId, $year);
+        $suggestions = app(PurchaseSuggestionService::class)->forOpen($organizationId, $year, $overview['open']);
+        $overview['open'] = array_map(fn (array $row) => [...$row, 'suggestion' => $suggestions[$row['journal_entry_id']] ?? null], $overview['open']);
+
+        return $overview;
     }
 
     public function store(AcquisitionRequest $request, AcquisitionService $acquisitions, CurrentOrganization $currentOrg): RedirectResponse

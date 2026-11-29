@@ -190,7 +190,7 @@ class AcquisitionReceiptCheckService
     /** The VAT rate the input tax on a receipt makes of its net, to one decimal. */
     public static function rateOf(string $vat, string $net): ?string
     {
-        return Money::isPositive($vat) && Money::isPositive($net) ? bcadd(bcadd(bcdiv(bcmul($vat, '100', 6), $net, 6), '0.05', 1), '0', 2) : null;
+        return Money::isPositive($vat) && Money::isPositive($net) ? bcadd(bcadd(bcdiv(bcmul(Money::of($vat), '100', 6), Money::of($net), 6), '0.05', 1), '0', 2) : null;
     }
 
     public function isMoney(string $code): bool

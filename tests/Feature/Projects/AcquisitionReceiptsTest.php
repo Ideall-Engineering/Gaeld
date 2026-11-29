@@ -83,7 +83,7 @@ class AcquisitionReceiptsTest extends TestCase
         $fee = $this->purchase('BAN-5', 'Card fee', $this->software, '2.00', '0.00');
 
         $this->actAsOrg()->get('/projects/acquisitions?year=2026')
-            ->assertInertia(fn (AssertableInertia $page) => $page->has('unassigned', 2));
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('purchases.open', 2));
 
         $this->actAsOrg()->post('/projects/acquisitions/receipts/skip', ['journal_entry_ids' => [$licence->id, $fee->id]])
             ->assertSessionHasNoErrors();
@@ -101,8 +101,8 @@ class AcquisitionReceiptsTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->has('projects')
                 ->where('can.allocate', true)
-                ->has('unassigned.0.cost_lines', 1)
-                ->where('unassigned.1.cost_lines', []));
+                ->has('purchases.open.0.cost_lines', 1)
+                ->where('purchases.open.1.cost_lines', []));
         $lines = $this->unassigned()[0]['cost_lines'];
 
         $this->actAsOrg()->post('/projects/unallocated', ['items' => array_map(fn ($id) => ['line_id' => $id, 'project_id' => $job->id], $lines)])

@@ -1,7 +1,6 @@
 <?php
 
 use App\Domains\Projects\Controllers\AcquisitionController;
-use App\Domains\Projects\Controllers\PurchaseCarrierController;
 use App\Domains\Projects\Controllers\AllocationReviewController;
 use App\Domains\Projects\Controllers\BudgetGroupController;
 use App\Domains\Projects\Controllers\InternalSettlementController;
@@ -11,6 +10,7 @@ use App\Domains\Projects\Controllers\PlannedExpenseController;
 use App\Domains\Projects\Controllers\ProjectController;
 use App\Domains\Projects\Controllers\ProjectJournalController;
 use App\Domains\Projects\Controllers\ProjectReportController;
+use App\Domains\Projects\Controllers\PurchaseCarrierController;
 use App\Domains\Projects\Controllers\SteeringController;
 use App\Domains\Projects\Controllers\UnallocatedLinesController;
 use App\Http\Middleware\EnsureProjectsModule;
