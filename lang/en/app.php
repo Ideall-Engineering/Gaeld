@@ -3421,6 +3421,7 @@ return [
     'acquisition_from_receipt' => 'Linked to receipt',
     'acquisition_unassigned_title' => ':count receipts without a decision',
     'purchase_carrier_reversed' => ':entry is reversed: only “Open again” is possible, so nobody is charged any more.',
+    'purchase_part_of' => 'part of :amount',
     'purchase_reversed' => 'reversed',
     'purchase_carriers_title' => 'Who bears it?',
     'purchase_carriers_desc' => 'Every purchase needs a carrier: a job, a person or everyone. Gäld suggests, you confirm.',

@@ -293,7 +293,7 @@ class AcquisitionReceiptCheckService
         return DB::table('transaction_lines')
             ->join('accounts', 'accounts.id', '=', 'transaction_lines.account_id')
             ->whereIn('transaction_lines.journal_entry_id', $entryIds)
-            ->get(['transaction_lines.id', 'transaction_lines.journal_entry_id', 'transaction_lines.account_id', 'transaction_lines.debit', 'transaction_lines.credit', 'transaction_lines.description', 'accounts.code'])
+            ->get(['transaction_lines.id', 'transaction_lines.journal_entry_id', 'transaction_lines.account_id', 'transaction_lines.debit', 'transaction_lines.credit', 'transaction_lines.description', 'accounts.code', 'accounts.name'])
             ->groupBy('journal_entry_id');
     }
 }

@@ -109,12 +109,20 @@ const expanded = ref({})
 const matches = row => {
   const q = search.value.trim().toLowerCase()
   if (!q) return true
-  return [row.description, row.reference, String(row.net), formatCurrency(row.net)].some(v => (v ?? '').toLowerCase().includes(q))
+  return [row.description, row.reference, String(row.net), formatCurrency(row.net), ...(row.accounts ?? [])].some(v => (v ?? '').toLowerCase().includes(q))
 }
 const groups = computed(() => (props.purchases.groups ?? [])
-  .map(g => ({ ...g, shown: g.rows.filter(matches) }))
-  .filter(g => g.shown.length))
+  .map(g => ({
+    ...g,
+    shownAccounts: (g.accounts ?? [])
+      .map(a => ({ ...a, shown: a.rows.filter(matches) }))
+      .filter(a => a.shown.length),
+  }))
+  .filter(g => g.shownAccounts.length))
 const isOpen = g => !!search.value.trim() || !!expanded.value[g.carrier]
+// Each carrier by account; a carrier with only one account shows it open.
+const accountKey = (g, a) => `${g.carrier}|${a.code}`
+const isAccountOpen = (g, a) => !!search.value.trim() || (g.accounts ?? []).length === 1 || !!expanded.value[accountKey(g, a)]
 const control = computed(() => props.purchases.control ?? {})
 const balanced = computed(() => num(control.value.difference) === 0)
 const lockText = row => t('purchase_locked_' + (row.lock ?? 'split'))
@@ -255,30 +263,43 @@ const lockHref = row => (row.lock && row.acquisition_id === null ? `/projects/ac
           <span class="text-[hsl(var(--muted-foreground))]">{{ group.count }}</span>
           <span class="w-24 text-right tabular-nums">{{ formatCurrency(group.total) }}</span>
         </button>
-        <div v-if="isOpen(group)" class="divide-y divide-[hsl(var(--border))] border-t border-[hsl(var(--border))] px-3">
-          <div v-for="row in group.shown" :key="row.journal_entry_id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
-            <span class="w-20 shrink-0 tabular-nums text-[hsl(var(--muted-foreground))]">{{ formatDate(row.date) }}</span>
-            <span class="min-w-0 flex-1 basis-60">
-              <Link :href="`/accounting/journal-entries/${row.journal_entry_id}`" class="hover:underline">{{ row.description || row.reference }}</Link>
-              <span class="text-[hsl(var(--muted-foreground))]"> · {{ row.reference }} · {{ row.accounts.join(', ') }}</span>
-              <span v-if="row.reversed" class="ml-1 rounded bg-[hsl(var(--destructive)/0.15)] px-1 text-[hsl(var(--destructive))]">{{ t('purchase_reversed') }}</span>
-            </span>
-            <span class="w-24 text-right tabular-nums">{{ formatCurrency(row.net) }}</span>
-            <span class="w-56">
-              <Link v-if="row.lock || (row.carrier === 'split' && row.acquisition_id === null)" :href="lockHref(row)" class="text-[hsl(var(--muted-foreground))] underline hover:no-underline">{{ lockText(row) }}</Link>
-              <SearchableSelect
-                v-else-if="can.allocate"
-                :id="`move_${row.journal_entry_id}`"
-                v-model="chosen[row.journal_entry_id]"
-                :options="optionsFor(row, true).filter(o => o.value !== row.carrier)"
-                group-key="group"
-                :placeholder="t('purchase_move')"
-                :disabled="sending"
-                force-searchable
-                class="w-56"
-                @update:model-value="choose(row, $event)"
-              />
-            </span>
+        <div v-if="isOpen(group)" class="space-y-1 border-t border-[hsl(var(--border))] px-3 py-2">
+          <div v-for="account in group.shownAccounts" :key="account.code" class="rounded-md border border-[hsl(var(--border))]">
+            <button type="button" class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-[hsl(var(--muted)/0.4)]" :aria-expanded="isAccountOpen(group, account)" @click="expanded[accountKey(group, account)] = !expanded[accountKey(group, account)]">
+              <component :is="isAccountOpen(group, account) ? ChevronDown : ChevronRight" class="h-3.5 w-3.5 shrink-0" />
+              <span class="flex-1"><span class="tabular-nums">{{ account.code }}</span> {{ account.name }}</span>
+              <span class="text-[hsl(var(--muted-foreground))]">{{ account.count }}</span>
+              <span class="w-24 text-right tabular-nums">{{ formatCurrency(account.total) }}</span>
+            </button>
+            <div v-if="isAccountOpen(group, account)" class="divide-y divide-[hsl(var(--border))] border-t border-[hsl(var(--border))] px-3">
+              <div v-for="row in account.shown" :key="row.journal_entry_id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
+                <span class="w-20 shrink-0 tabular-nums text-[hsl(var(--muted-foreground))]">{{ formatDate(row.date) }}</span>
+                <span class="min-w-0 flex-1 basis-60">
+                  <Link :href="`/accounting/journal-entries/${row.journal_entry_id}`" class="hover:underline">{{ row.description || row.reference }}</Link>
+                  <span class="text-[hsl(var(--muted-foreground))]"> · {{ row.reference }} · {{ row.accounts.join(', ') }}</span>
+                  <span v-if="row.reversed" class="ml-1 rounded bg-[hsl(var(--destructive)/0.15)] px-1 text-[hsl(var(--destructive))]">{{ t('purchase_reversed') }}</span>
+                </span>
+                <span class="w-24 text-right tabular-nums">
+                  {{ formatCurrency(row.part) }}
+                  <span v-if="row.partial" class="block text-[hsl(var(--muted-foreground))]">{{ t('purchase_part_of', { amount: formatCurrency(row.net) }) }}</span>
+                </span>
+                <span class="w-56">
+                  <Link v-if="row.lock || (row.carrier === 'split' && row.acquisition_id === null)" :href="lockHref(row)" class="text-[hsl(var(--muted-foreground))] underline hover:no-underline">{{ lockText(row) }}</Link>
+                  <SearchableSelect
+                    v-else-if="can.allocate"
+                    :id="`move_${row.journal_entry_id}_${account.code}`"
+                    v-model="chosen[row.journal_entry_id]"
+                    :options="optionsFor(row, true).filter(o => o.value !== row.carrier)"
+                    group-key="group"
+                    :placeholder="t('purchase_move')"
+                    :disabled="sending"
+                    force-searchable
+                    class="w-56"
+                    @update:model-value="choose(row, $event)"
+                  />
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </div>

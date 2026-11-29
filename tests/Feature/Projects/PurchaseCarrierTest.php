@@ -3,6 +3,7 @@
 namespace Tests\Feature\Projects;
 
 use App\Domains\Accounting\DTOs\JournalLineData;
+use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Accounting\Services\LedgerService;
 use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\DTOs\LineAllocationData;
@@ -108,6 +109,29 @@ class PurchaseCarrierTest extends TestCase
         $this->assertSame([2, '1270.00'], [$groups['general']['count'], $groups['general']['total']]);
         $this->assertSame('P26-01 Project P26-01', $groups['job:'.$refs['job']]['label']);
         $this->assertSame('Anna Alpha', $groups['person:'.$this->anna->id]['label']);
+    }
+
+    public function test_each_carrier_lists_its_purchases_by_account(): void
+    {
+        $this->sixPurchases();
+        $this->book('MIXED', 'Paper and a licence', [
+            $this->line($this->otherExpense, '20.00', '0'),
+            $this->line($this->software, '15.00', '0'),
+            $this->line($this->bank, '0', '35.00'),
+        ]);
+        AcquisitionSkip::create(['organization_id' => $this->organization->id, 'journal_entry_id' => JournalEntry::query()->where('reference', 'MIXED')->value('id')]);
+
+        $general = collect(app(PurchaseCarrierService::class)->overview($this->organization->id, 2026)['groups'])->firstWhere('carrier', 'general');
+
+        // By account number; a receipt on two accounts shows its part on each.
+        $this->assertSame([
+            ['1500', 'Equipment', 1, '1200.00'],
+            ['6034', 'Software', 2, '85.00'],
+            ['6500', 'Office', 1, '20.00'],
+        ], array_map(fn (array $a) => [$a['code'], $a['name'], $a['count'], $a['total']], $general['accounts']));
+        $software = collect($general['accounts'])->firstWhere('code', '6034');
+        $this->assertSame([['GENERAL', '70.00', false], ['MIXED', '15.00', true]], array_map(fn (array $r) => [$r['reference'], $r['part'], $r['partial']], $software['rows']));
+        $this->assertSame($general['total'], array_reduce($general['accounts'], fn (string $sum, array $a) => bcadd($sum, $a['total'], 2), '0.00'));
     }
 
     /**

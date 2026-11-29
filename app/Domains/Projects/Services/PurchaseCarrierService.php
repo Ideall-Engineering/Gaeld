@@ -130,6 +130,11 @@ class PurchaseCarrierService
                 'description' => $entry->description,
                 'document_url' => $entry->document_url,
                 'accounts' => $purchaseLines->pluck('code')->unique()->values()->all(),
+                'parts' => $purchaseLines->groupBy('code')->sortKeys()->map(fn (Collection $onAccount, string $code) => [
+                    'code' => $code,
+                    'name' => (string) $onAccount->first()->name,
+                    'net' => $onAccount->reduce(fn (string $sum, \stdClass $l) => Money::add($sum, (string) $l->debit), '0.00'),
+                ])->values()->all(),
                 'cost_lines' => $costLines->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
                 'has_assets' => $hasAssets,
                 'net' => $net,
@@ -166,6 +171,7 @@ class PurchaseCarrierService
             'count' => $group->count(),
             'total' => $group->reduce(fn (string $sum, array $r) => Money::add($sum, $r['net']), '0.00'),
             'rows' => $group->values()->all(),
+            'accounts' => $this->byAccount($group),
             'sort' => $labels[$value]['sort'],
         ])->sortBy('sort')->map(fn (array $g) => collect($g)->except('sort')->all())->values()->all();
 
@@ -184,6 +190,32 @@ class PurchaseCarrierService
             'groups' => $groups,
             'control' => $control,
         ];
+    }
+
+    /**
+     * The purchases of one carrier by account, in account order. A receipt on
+     * several accounts is listed on each with its part there, so the accounts
+     * add up to the carrier.
+     *
+     * @param  Collection<array-key, array<string, mixed>>  $rows
+     * @return list<array{code: string, name: string, count: int, total: string, rows: list<array<string, mixed>>}>
+     */
+    private function byAccount(Collection $rows): array
+    {
+        $accounts = [];
+        foreach ($rows as $row) {
+            /** @var list<array{code: string, name: string, net: string}> $parts */
+            $parts = $row['parts'];
+            foreach ($parts as $part) {
+                $accounts[$part['code']] ??= ['code' => $part['code'], 'name' => $part['name'], 'count' => 0, 'total' => '0.00', 'rows' => []];
+                $accounts[$part['code']]['count']++;
+                $accounts[$part['code']]['total'] = Money::add($accounts[$part['code']]['total'], $part['net']);
+                $accounts[$part['code']]['rows'][] = [...$row, 'part' => $part['net'], 'partial' => count($parts) > 1];
+            }
+        }
+        ksort($accounts, SORT_STRING);
+
+        return array_values($accounts);
     }
 
     /**
