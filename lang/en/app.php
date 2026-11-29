@@ -3420,6 +3420,8 @@ return [
     'steering_general_job' => 'booked only',
     'acquisition_from_receipt' => 'Linked to receipt',
     'acquisition_unassigned_title' => ':count receipts without a decision',
+    'purchase_carrier_reversed' => ':entry is reversed: only “Open again” is possible, so nobody is charged any more.',
+    'purchase_reversed' => 'reversed',
     'purchase_carriers_title' => 'Who bears it?',
     'purchase_carriers_desc' => 'Every purchase needs a carrier: a job, a person or everyone. Gäld suggests, you confirm.',
     'purchase_to_clarify' => 'To clarify',

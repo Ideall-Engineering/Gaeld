@@ -28,8 +28,8 @@ use Illuminate\Validation\ValidationException;
  */
 class PurchaseCarrierService
 {
-    /** Two shares count as equal within this, for 33.3333 and 33.3334. */
-    private const SHARE_TOLERANCE = '0.0002';
+    /** Smallest step of a share; the last share takes the rounding of all. */
+    private const SHARE_STEP = '0.0001';
 
     public function __construct(
         private AcquisitionReceiptCheckService $receipts,
@@ -51,12 +51,17 @@ class PurchaseCarrierService
             ->where('organization_id', $organizationId)
             ->where('is_posted', true)
             ->whereNull('reversal_of_entry_id')
-            ->whereNotExists(fn ($q) => $q->from('journal_entries as reversals')->whereColumn('reversals.reversal_of_entry_id', 'journal_entries.id'))
+            // A reversed purchase is none, unless an article still charges
+            // someone for it: then it stays listed until that is released.
+            ->where(fn ($q) => $q
+                ->whereNotExists(fn ($r) => $r->from('journal_entries as reversals')->whereColumn('reversals.reversal_of_entry_id', 'journal_entries.id'))
+                ->orWhereExists(fn ($a) => $a->from('acquisitions')->whereColumn('acquisitions.journal_entry_id', 'journal_entries.id')))
             ->when($entryIds !== null, fn ($q) => $q->whereIn('id', $entryIds), fn ($q) => $q->whereBetween('date', [$from, $to]))
             ->orderBy('date')
             ->orderBy('reference')
             ->get(['id', 'date', 'reference', 'description', 'document_url']);
         $lines = $this->receipts->linesOf($entries->pluck('id'));
+        $reversed = DB::table('journal_entries')->whereIn('reversal_of_entry_id', $entries->pluck('id'))->pluck('reversal_of_entry_id')->flip();
 
         $bought = [];
         foreach ($entries as $entry) {
@@ -107,7 +112,10 @@ class PurchaseCarrierService
                 $lock = $articles->contains(fn (Acquisition $a) => $a->status === AcquisitionStatus::Returned)
                     ? 'returned'
                     : ($articles->count() > 1 ? 'articles' : null);
-                $carrier = $this->carrierOfArticles($articles, $owners);
+                // Older data can also have the receipt at a job: counted twice.
+                $atJob = $costLines->contains(fn (\stdClass $l) => $allocations->get($l->id, collect())
+                    ->contains(fn (\stdClass $a) => $a->cost_center_id !== null && (int) $a->cost_center_id !== (int) $general));
+                $carrier = $atJob ? Carrier::split() : $this->carrierOfArticles($articles, $owners);
             } elseif (! $hasAssets) {
                 $carrier = $this->carrierOfLines($costLines, $allocations, $general !== null ? (int) $general : null)
                     ?? (isset($skipped[$entryId]) ? Carrier::general() : Carrier::open());
@@ -131,6 +139,7 @@ class PurchaseCarrierService
                 'carrier' => $carrier->value(),
                 'lock' => $lock,
                 'acquisition_id' => $articles->count() === 1 ? (int) $articles->first()->id : null,
+                'reversed' => isset($reversed[$entryId]),
             ];
         }
 
@@ -193,10 +202,15 @@ class PurchaseCarrierService
         if ($targets === []) {
             return [];
         }
-        $rows = collect($this->purchases($organizationId, '', '', array_map('strval', array_keys($targets))))->keyBy('journal_entry_id');
-        $this->check($organizationId, $targets, $rows);
+        $ids = array_map('strval', array_keys($targets));
 
-        return DB::transaction(function () use ($organizationId, $targets, $rows, $userId): array {
+        return DB::transaction(function () use ($organizationId, $targets, $ids, $userId): array {
+            // Lock the receipts, then read and check them: two requests at
+            // once cannot both see "open" and both create an article.
+            JournalEntry::withoutGlobalScopes()->where('organization_id', $organizationId)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id']);
+            $rows = collect($this->purchases($organizationId, '', '', $ids))->keyBy('journal_entry_id');
+            $this->check($organizationId, $targets, $rows);
+
             $previous = [];
             foreach ($targets as $entryId => $target) {
                 /** @var Carrier $target */
@@ -248,7 +262,9 @@ class PurchaseCarrierService
                 $target === null || $target->is(Carrier::SPLIT) => __('app.purchase_carrier_invalid', ['entry' => $name]),
                 $current !== null && $current->equals($target) => null,
                 $row['lock'] !== null => __('app.purchase_carrier_locked_'.$row['lock'], ['entry' => $name]),
-                $current?->is(Carrier::SPLIT) === true => __('app.purchase_carrier_locked_split', ['entry' => $name]),
+                $row['reversed'] && ! $target->is(Carrier::OPEN) => __('app.purchase_carrier_reversed', ['entry' => $name]),
+                // Split over lines is changed on the entry; one shared article may move.
+                $current?->is(Carrier::SPLIT) === true && $row['acquisition_id'] === null => __('app.purchase_carrier_locked_split', ['entry' => $name]),
                 $target->is(Carrier::JOB) && $row['has_assets'] => __('app.purchase_carrier_job_on_asset', ['entry' => $name]),
                 $target->is(Carrier::JOB) && ! isset($jobs[$target->id]) => __('app.purchase_carrier_invalid', ['entry' => $name]),
                 $target->is(Carrier::PERSON) && ! isset($people[$target->id]) => __('app.purchase_carrier_invalid', ['entry' => $name]),
@@ -376,11 +392,15 @@ class PurchaseCarrierService
 
         if (count($owners) > 1) {
             $equal = bcdiv('100', (string) count($owners), 6);
-            $shared = $people->every(function (array $shares) use ($owners, $equal): bool {
-                $ids = array_keys($shares);
+            $tolerance = bcmul(self::SHARE_STEP, (string) count($owners), 6);
+            $shared = $people->every(function (array $shares) use ($owners, $equal, $tolerance): bool {
+                $ids = array_map('strval', array_keys($shares));
                 sort($ids);
+                $sum = array_reduce($shares, fn (string $s, string $share) => bcadd($s, Money::of($share), 6), '0');
 
-                return $ids === $owners && collect($shares)->every(fn (string $s) => bccomp(ltrim(bcsub(Money::of($s), $equal, 6), '-'), self::SHARE_TOLERANCE, 6) <= 0);
+                return $ids === $owners
+                    && bccomp(ltrim(bcsub($sum, '100', 6), '-'), self::SHARE_STEP, 6) <= 0
+                    && collect($shares)->every(fn (string $s) => bccomp(ltrim(bcsub(Money::of($s), $equal, 6), '-'), $tolerance, 6) <= 0);
             });
             if ($shared) {
                 return Carrier::general();

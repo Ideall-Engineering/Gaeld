@@ -3,6 +3,7 @@
 namespace Tests\Feature\Projects;
 
 use App\Domains\Accounting\DTOs\JournalLineData;
+use App\Domains\Accounting\Services\LedgerService;
 use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\DTOs\LineAllocationData;
 use App\Domains\Projects\Models\Acquisition;
@@ -220,6 +221,71 @@ class PurchaseCarrierAssignTest extends TestCase
         }
 
         $this->assertSame($before, $ledger());
+    }
+
+    public function test_a_reversed_purchase_with_an_article_can_only_be_released(): void
+    {
+        $entry = $this->purchase('TWICE', 'Booked twice', $this->software, '60.00');
+        $this->assign([$entry->id => Carrier::person($this->anna->id)]);
+        app(LedgerService::class)->reverseEntry($entry);
+
+        // Still charging Anna: shown, marked, and only to be released.
+        $row = collect(app(PurchaseCarrierService::class)->purchases($this->organization->id, '2026-01-01', '2026-12-31'))->sole();
+        $this->assertSame(['person:'.$this->anna->id, true], [$row['carrier'], $row['reversed']]);
+        try {
+            $this->assign([$entry->id => Carrier::general()]);
+            $this->fail('A reversed purchase was given a new carrier.');
+        } catch (ValidationException) {
+            $this->assertSame(1, Acquisition::query()->count());
+        }
+
+        $this->assign([$entry->id => Carrier::open()]);
+
+        $this->assertSame(0, Acquisition::query()->count());
+        $this->assertSame([], app(PurchaseCarrierService::class)->purchases($this->organization->id, '2026-01-01', '2026-12-31'));
+    }
+
+    public function test_general_equipment_stays_general_with_six_owners(): void
+    {
+        foreach (['Cleo', 'Dan', 'Eva', 'Finn'] as $name) {
+            $this->owner($this->person($name, 'Owner'), $this->job);
+        }
+        $entry = $this->purchase('PRN', 'Printer', $this->inventory, '1000.00');
+
+        $this->assign([$entry->id => Carrier::general()]);
+
+        $this->assertSame('general', $this->carrierOf('PRN'));
+    }
+
+    public function test_general_equipment_can_be_shared_again_when_the_owners_change(): void
+    {
+        $entry = $this->purchase('PRN', 'Printer', $this->inventory, '1000.00');
+        $this->assign([$entry->id => Carrier::general()]);
+        $this->owner($this->person('Cleo', 'Gamma'), $this->job);
+        $this->assertSame('split', $this->carrierOf('PRN'));
+
+        $this->assign([$entry->id => Carrier::general()]);
+
+        $this->assertSame('general', $this->carrierOf('PRN'));
+        $this->assertCount(3, Acquisition::query()->sole()->people);
+    }
+
+    public function test_an_article_on_a_receipt_also_at_a_job_is_split(): void
+    {
+        // Older data: charged to the person and counted at the job.
+        $entry = $this->book('BOTH', 'Headset', [
+            new JournalLineData(accountId: (string) $this->software->id, debit: '60.00', credit: '0', allocations: [new LineAllocationData(projectId: $this->job->id, employeeId: null)]),
+            $this->line($this->bank, '0', '60.00'),
+        ]);
+        app(AcquisitionService::class)->save(null, $this->organization->id, [
+            'item' => 'Headset', 'purchased_on' => '2026-10-01', 'quantity' => '1', 'unit_price' => '60.00', 'journal_entry_id' => $entry->id,
+        ], [['employee_id' => $this->anna->id, 'share' => '100']]);
+
+        $this->assertSame('split', $this->carrierOf('BOTH'));
+
+        $this->assign([$entry->id => Carrier::person($this->anna->id)]);
+        $this->assertSame('person:'.$this->anna->id, $this->carrierOf('BOTH'));
+        $this->assertSame(0, LineAllocation::query()->count());
     }
 
     /**

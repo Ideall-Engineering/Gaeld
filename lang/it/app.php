@@ -3361,6 +3361,8 @@ return [
     'steering_general_job' => 'solo quanto registrato',
     'acquisition_from_receipt' => 'Collegato al giustificativo',
     'acquisition_unassigned_title' => ':count giustificativi senza decisione',
+    'purchase_carrier_reversed' => ':entry è stornato: è possibile solo «Riaprire», così nessuno viene più addebitato.',
+    'purchase_reversed' => 'stornato',
     'purchase_carriers_title' => 'Chi lo sostiene?',
     'purchase_carriers_desc' => 'Ogni acquisto ha bisogno di chi lo sostiene: un incarico, una persona o tutti. Gäld propone, tu confermi.',
     'purchase_to_clarify' => 'Da chiarire',

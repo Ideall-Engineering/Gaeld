@@ -3365,6 +3365,8 @@ return [
     'steering_general_job' => 'uniquement le comptabilisé',
     'acquisition_from_receipt' => 'Lié à la pièce',
     'acquisition_unassigned_title' => ':count pièces sans décision',
+    'purchase_carrier_reversed' => ':entry est extourné: seul « Rouvrir » est possible, afin que plus personne ne soit débité.',
+    'purchase_reversed' => 'extourné',
     'purchase_carriers_title' => 'Qui le porte ?',
     'purchase_carriers_desc' => 'Chaque achat a besoin d’un porteur: un mandat, une personne ou tous. Gäld propose, vous confirmez.',
     'purchase_to_clarify' => 'À clarifier',

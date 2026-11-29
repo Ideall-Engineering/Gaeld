@@ -3357,6 +3357,8 @@ return [
     'steering_general_job' => 'nur Gebuchtes',
     'acquisition_from_receipt' => 'Verknüpft mit Beleg',
     'acquisition_unassigned_title' => ':count Belege ohne Entscheid',
+    'purchase_carrier_reversed' => ':entry ist storniert: nur «Wieder offen» ist möglich, damit niemand mehr belastet wird.',
+    'purchase_reversed' => 'storniert',
     'purchase_carriers_title' => 'Wer trägt es?',
     'purchase_carriers_desc' => 'Jeder Einkauf braucht einen Träger: ein Auftrag, eine Person oder alle. Gäld schlägt vor, du bestätigst.',
     'purchase_to_clarify' => 'Zu klären',

@@ -32,11 +32,14 @@ const jobOptions = computed(() => [
   ...props.projects.filter(p => p.kind === 'area').map(p => ({ value: `job:${p.id}`, label: `${p.name} (${p.code})`, group: t('project_kind_area') })),
 ])
 function optionsFor(row, withOpen = false) {
+  const reopen = { value: 'open', label: t('purchase_reopen'), group: t('purchase_carrier_everyone') }
+  // A reversed receipt still charging someone can only be released.
+  if (row?.reversed) return [reopen]
   return [
     generalOption.value,
     ...(props.can.manage ? personOptions.value : []),
     ...(row?.has_assets ? [] : jobOptions.value),
-    ...(withOpen ? [{ value: 'open', label: t('purchase_reopen'), group: t('purchase_carrier_everyone') }] : []),
+    ...(withOpen ? [reopen] : []),
   ]
 }
 
@@ -258,10 +261,11 @@ const lockHref = row => (row.lock && row.acquisition_id === null ? `/projects/ac
             <span class="min-w-0 flex-1 basis-60">
               <Link :href="`/accounting/journal-entries/${row.journal_entry_id}`" class="hover:underline">{{ row.description || row.reference }}</Link>
               <span class="text-[hsl(var(--muted-foreground))]"> · {{ row.reference }} · {{ row.accounts.join(', ') }}</span>
+              <span v-if="row.reversed" class="ml-1 rounded bg-[hsl(var(--destructive)/0.15)] px-1 text-[hsl(var(--destructive))]">{{ t('purchase_reversed') }}</span>
             </span>
             <span class="w-24 text-right tabular-nums">{{ formatCurrency(row.net) }}</span>
             <span class="w-56">
-              <Link v-if="row.lock || row.carrier === 'split'" :href="lockHref(row)" class="text-[hsl(var(--muted-foreground))] underline hover:no-underline">{{ lockText(row) }}</Link>
+              <Link v-if="row.lock || (row.carrier === 'split' && row.acquisition_id === null)" :href="lockHref(row)" class="text-[hsl(var(--muted-foreground))] underline hover:no-underline">{{ lockText(row) }}</Link>
               <SearchableSelect
                 v-else-if="can.allocate"
                 :id="`move_${row.journal_entry_id}`"
