@@ -3361,6 +3361,8 @@ return [
     'steering_general_job' => 'solo quanto registrato',
     'acquisition_from_receipt' => 'Collegato al giustificativo',
     'acquisition_unassigned_title' => ':count giustificativi senza decisione',
+    'purchase_carrier_general' => 'Generale',
+    'purchase_carrier_split' => 'suddiviso',
     'acquisition_unassigned_desc' => 'acquisti per cui non è ancora deciso se sono un’acquisizione',
     'acquisition_skip_selected' => 'Selezionati (:count): nessuna acquisizione',
     'acquisition_record' => 'Registra come acquisizione',

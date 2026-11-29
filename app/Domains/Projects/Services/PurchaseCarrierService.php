@@ -1,0 +1,320 @@
+<?php
+
+namespace App\Domains\Projects\Services;
+
+use App\Domains\Accounting\Constants\AccountCode;
+use App\Domains\Payroll\Models\Employee;
+use App\Domains\Projects\Enums\AcquisitionStatus;
+use App\Domains\Projects\Models\Acquisition;
+use App\Domains\Projects\Models\Project;
+use App\Domains\Projects\Support\Carrier;
+use App\Support\Money;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Who bears each purchase (spec 014). The ledger says what was bought; the
+ * steering needs who carries it: a job (its cost lines are allocated to
+ * it), a person (an acquisition charges them), everyone (the cost stays in
+ * its block, or an acquisition shares an asset among the owners), or
+ * nobody yet. The carrier is read from what already exists; nothing here
+ * writes the ledger.
+ */
+class PurchaseCarrierService
+{
+    /** Two shares count as equal within this, for 33.3333 and 33.3334. */
+    private const SHARE_TOLERANCE = '0.0002';
+
+    public function __construct(
+        private AcquisitionReceiptCheckService $receipts,
+    ) {}
+
+    /**
+     * The purchases of a period with their carrier: posted, not reversed,
+     * paid or owed from a money account, with a debit on an asset (15 to
+     * 17) or a cost account (4, 6).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function purchases(string $organizationId, string $from, string $to): array
+    {
+        $entries = DB::table('journal_entries')
+            ->where('organization_id', $organizationId)
+            ->where('is_posted', true)
+            ->whereNull('reversal_of_entry_id')
+            ->whereNotExists(fn ($q) => $q->from('journal_entries as reversals')->whereColumn('reversals.reversal_of_entry_id', 'journal_entries.id'))
+            ->whereBetween('date', [$from, $to])
+            ->orderBy('date')
+            ->orderBy('reference')
+            ->get(['id', 'date', 'reference', 'description', 'document_url']);
+        $lines = $this->receipts->linesOf($entries->pluck('id'));
+
+        $bought = [];
+        foreach ($entries as $entry) {
+            $entryLines = $lines[$entry->id] ?? collect();
+            $purchaseLines = $entryLines->filter(fn (\stdClass $l) => Money::isPositive((string) $l->debit)
+                && ($this->receipts->isAsset($l->code) || $this->receipts->isCost($l->code)));
+            $paid = $entryLines->contains(fn (\stdClass $l) => Money::isPositive((string) $l->credit) && $this->receipts->isMoney($l->code));
+            if ($paid && $purchaseLines->isNotEmpty()) {
+                $bought[$entry->id] = [$entry, $entryLines, $purchaseLines];
+            }
+        }
+        if ($bought === []) {
+            return [];
+        }
+
+        $ids = collect(array_keys($bought));
+        $costLineIds = collect($bought)->flatMap(fn (array $b) => $b[2]->filter(fn (\stdClass $l) => $this->receipts->isCost($l->code))->pluck('id'));
+        $allocations = DB::table('line_allocations')
+            ->whereIn('transaction_line_id', $costLineIds)
+            ->orderBy('id')
+            ->get(['transaction_line_id', 'cost_center_id', 'employee_id', 'share'])
+            ->groupBy('transaction_line_id');
+        $acquisitions = Acquisition::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->whereIn('journal_entry_id', $ids)
+            ->with('people')
+            ->orderBy('id')
+            ->get()
+            ->groupBy('journal_entry_id');
+        $skipped = DB::table('acquisition_skips')->whereIn('journal_entry_id', $ids)->pluck('journal_entry_id')->flip();
+        $general = Project::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->where('code', AllocationCoverageService::GENERAL_CODE)
+            ->value('id');
+        $owners = $this->owners($organizationId);
+
+        $rows = [];
+        foreach ($bought as $entryId => [$entry, $entryLines, $purchaseLines]) {
+            $costLines = $purchaseLines->filter(fn (\stdClass $l) => $this->receipts->isCost($l->code));
+            $hasAssets = $purchaseLines->contains(fn (\stdClass $l) => $this->receipts->isAsset($l->code));
+            $articles = $acquisitions->get($entryId, collect());
+            $net = $purchaseLines->reduce(fn (string $sum, \stdClass $l) => Money::add($sum, (string) $l->debit), '0.00');
+            $vat = $entryLines->filter(fn (\stdClass $l) => $l->code === AccountCode::VAT_INPUT)
+                ->reduce(fn (string $sum, \stdClass $l) => Money::add($sum, Money::subtract((string) $l->debit, (string) $l->credit)), '0.00');
+
+            $lock = null;
+            if ($articles->isNotEmpty()) {
+                $lock = $articles->contains(fn (Acquisition $a) => $a->status === AcquisitionStatus::Returned)
+                    ? 'returned'
+                    : ($articles->count() > 1 ? 'articles' : null);
+                $carrier = $this->carrierOfArticles($articles, $owners);
+            } elseif (! $hasAssets) {
+                $carrier = $this->carrierOfLines($costLines, $allocations, $general !== null ? (int) $general : null)
+                    ?? (isset($skipped[$entryId]) ? Carrier::general() : Carrier::open());
+            } else {
+                $carrier = Carrier::open();
+            }
+
+            $rows[] = [
+                'journal_entry_id' => $entryId,
+                'date' => substr((string) $entry->date, 0, 10),
+                'reference' => $entry->reference,
+                'description' => $entry->description,
+                'document_url' => $entry->document_url,
+                'accounts' => $purchaseLines->pluck('code')->unique()->values()->all(),
+                'cost_lines' => $costLines->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
+                'has_assets' => $hasAssets,
+                'net' => $net,
+                'gross' => $entryLines->filter(fn (\stdClass $l) => $this->receipts->isMoney($l->code))
+                    ->reduce(fn (string $sum, \stdClass $l) => Money::add($sum, (string) $l->credit), '0.00'),
+                'vat_rate' => AcquisitionReceiptCheckService::rateOf($vat, $net),
+                'carrier' => $carrier->value(),
+                'lock' => $lock,
+                'acquisition_id' => $articles->count() === 1 ? (int) $articles->first()->id : null,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The purchases of a year: the open ones, the others grouped by carrier,
+     * and a control that the groups add up to all purchases.
+     *
+     * @return array{open: list<array<string, mixed>>, groups: list<array<string, mixed>>, control: array<string, string>}
+     */
+    public function overview(string $organizationId, int $year): array
+    {
+        $rows = collect($this->purchases($organizationId, "{$year}-01-01", "{$year}-12-31"));
+        $byCarrier = $rows->where('carrier', '!=', Carrier::OPEN)->groupBy('carrier');
+        $labels = $this->labels($organizationId, $byCarrier->keys()->all());
+
+        $groups = $byCarrier->map(fn (Collection $group, string $value) => [
+            'carrier' => $value,
+            'label' => $labels[$value]['label'],
+            'count' => $group->count(),
+            'total' => $group->reduce(fn (string $sum, array $r) => Money::add($sum, $r['net']), '0.00'),
+            'rows' => $group->values()->all(),
+            'sort' => $labels[$value]['sort'],
+        ])->sortBy('sort')->map(fn (array $g) => collect($g)->except('sort')->all())->values()->all();
+
+        $control = ['total' => $this->purchaseTotal($rows->pluck('journal_entry_id')->all())];
+        foreach ([Carrier::JOB, Carrier::PERSON, Carrier::GENERAL, Carrier::OPEN, Carrier::SPLIT] as $type) {
+            $control[$type] = $rows->filter(fn (array $r) => Carrier::parse($r['carrier'])?->type === $type)
+                ->reduce(fn (string $sum, array $r) => Money::add($sum, $r['net']), '0.00');
+        }
+        $parts = array_reduce([Carrier::JOB, Carrier::PERSON, Carrier::GENERAL, Carrier::OPEN, Carrier::SPLIT], fn (string $sum, string $t) => Money::add($sum, $control[$t]), '0.00');
+        $control['difference'] = Money::subtract($control['total'], $parts);
+
+        return [
+            'open' => $rows->where('carrier', Carrier::OPEN)->values()->all(),
+            'groups' => $groups,
+            'control' => $control,
+        ];
+    }
+
+    /**
+     * The owners: everyone named in the key of a job, else all active
+     * people. They bear in equal parts what everyone bears.
+     *
+     * @return list<string>
+     */
+    public function owners(string $organizationId): array
+    {
+        $named = DB::table('project_shares')->where('organization_id', $organizationId)->distinct()->pluck('employee_id');
+        $active = fn () => Employee::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->where('is_active', true)
+            ->whereNull('deleted_at');
+
+        $owners = $active()->whereIn('id', $named)->orderBy('id')->pluck('id')->all();
+
+        return $owners !== [] ? $owners : $active()->orderBy('id')->pluck('id')->all();
+    }
+
+    /**
+     * A person when every kept article charges them alone, everyone when
+     * every kept article is shared equally by the owners, else split.
+     *
+     * @param  Collection<int, Acquisition>  $articles
+     * @param  list<string>  $owners
+     */
+    private function carrierOfArticles(Collection $articles, array $owners): Carrier
+    {
+        $kept = $articles->filter(fn (Acquisition $a) => $a->status !== AcquisitionStatus::Returned);
+        if ($kept->isEmpty()) {
+            return Carrier::split();
+        }
+
+        $people = $kept->map(fn (Acquisition $a) => $a->people->mapWithKeys(fn (Employee $e) => [$e->id => (string) data_get($e, 'pivot.share')])->all());
+        $alone = $people->map(fn (array $shares) => count($shares) === 1 && bccomp(Money::of((string) reset($shares)), '100', 4) === 0 ? array_key_first($shares) : null)->unique();
+        if ($alone->count() === 1 && $alone->first() !== null) {
+            return Carrier::person((string) $alone->first());
+        }
+
+        if (count($owners) > 1) {
+            $equal = bcdiv('100', (string) count($owners), 6);
+            $shared = $people->every(function (array $shares) use ($owners, $equal): bool {
+                $ids = array_keys($shares);
+                sort($ids);
+
+                return $ids === $owners && collect($shares)->every(fn (string $s) => bccomp(ltrim(bcsub(Money::of($s), $equal, 6), '-'), self::SHARE_TOLERANCE, 6) <= 0);
+            });
+            if ($shared) {
+                return Carrier::general();
+            }
+        }
+
+        return Carrier::split();
+    }
+
+    /**
+     * The carrier the allocations of the cost lines name, split when they
+     * differ or only some lines are allocated, null when none is.
+     *
+     * @param  Collection<int, \stdClass>  $costLines
+     * @param  Collection<int|string, Collection<int, \stdClass>>  $allocations
+     */
+    private function carrierOfLines(Collection $costLines, Collection $allocations, ?int $general): ?Carrier
+    {
+        $found = $costLines->map(fn (\stdClass $l) => $allocations->get($l->id, collect()));
+        $allocated = $found->filter(fn (Collection $a) => $a->isNotEmpty());
+        if ($allocated->isEmpty()) {
+            return null;
+        }
+        if ($allocated->count() < $found->count()) {
+            return Carrier::split();
+        }
+
+        $carriers = $found->map(function (Collection $own) use ($general): ?string {
+            if ($own->count() !== 1 || bccomp(Money::of((string) $own->first()->share), '100', 4) !== 0) {
+                return null;
+            }
+            $a = $own->first();
+            $project = $a->cost_center_id !== null ? (int) $a->cost_center_id : null;
+            $isGeneral = $project !== null && $project === $general;
+            if ($a->employee_id !== null && ($project === null || $isGeneral)) {
+                return Carrier::person((string) $a->employee_id)->value();
+            }
+            if ($a->employee_id === null && $isGeneral) {
+                return Carrier::general()->value();
+            }
+            if ($a->employee_id === null && $project !== null) {
+                return Carrier::job($project)->value();
+            }
+
+            return null;
+        })->unique();
+
+        return $carriers->count() === 1 && $carriers->first() !== null ? Carrier::parse($carriers->first()) : Carrier::split();
+    }
+
+    /**
+     * Label and sort key of each carrier: jobs by code, people by name,
+     * then everyone, then split.
+     *
+     * @param  list<string>  $values
+     * @return array<string, array{label: string, sort: string}>
+     */
+    private function labels(string $organizationId, array $values): array
+    {
+        $carriers = collect($values)->map(fn (string $v) => Carrier::parse($v))->filter();
+        $jobs = Project::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->whereIn('id', $carriers->filter(fn (Carrier $c) => $c->is(Carrier::JOB))->pluck('id'))
+            ->get(['id', 'code', 'name'])
+            ->keyBy('id');
+        $people = Employee::withoutGlobalScopes()
+            ->withTrashed()
+            ->whereIn('id', $carriers->filter(fn (Carrier $c) => $c->is(Carrier::PERSON))->pluck('id'))
+            ->get(['id', 'first_name', 'last_name'])
+            ->keyBy('id');
+
+        $labels = [];
+        foreach ($carriers as $carrier) {
+            $labels[$carrier->value()] = match ($carrier->type) {
+                Carrier::JOB => ['label' => trim(($jobs[$carrier->id]->code ?? '').' '.($jobs[$carrier->id]->name ?? '')), 'sort' => '1 '.($jobs[$carrier->id]->code ?? '')],
+                Carrier::PERSON => ($name = trim(($people[$carrier->id]->first_name ?? '').' '.($people[$carrier->id]->last_name ?? ''))) !== ''
+                    ? ['label' => $name, 'sort' => '2 '.$name]
+                    : ['label' => (string) $carrier->id, 'sort' => '2 '],
+                Carrier::GENERAL => ['label' => __('app.purchase_carrier_general'), 'sort' => '3'],
+                default => ['label' => __('app.purchase_carrier_split'), 'sort' => '4'],
+            };
+        }
+
+        return $labels;
+    }
+
+    /**
+     * What the purchases cost, summed straight from the ledger: their debits
+     * on asset and cost accounts.
+     *
+     * @param  list<string>  $entryIds
+     */
+    private function purchaseTotal(array $entryIds): string
+    {
+        if ($entryIds === []) {
+            return '0.00';
+        }
+
+        $total = DB::table('transaction_lines')
+            ->join('accounts', 'accounts.id', '=', 'transaction_lines.account_id')
+            ->whereIn('transaction_lines.journal_entry_id', $entryIds)
+            ->where('transaction_lines.debit', '>', 0)
+            ->where(fn ($q) => $q->where('accounts.code', '~', '^1[5-7]')->orWhere('accounts.code', '~', '^[46]'))
+            ->sum('transaction_lines.debit');
+
+        return Money::round((string) $total);
+    }
+}

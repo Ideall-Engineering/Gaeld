@@ -3365,6 +3365,8 @@ return [
     'steering_general_job' => 'uniquement le comptabilisé',
     'acquisition_from_receipt' => 'Lié à la pièce',
     'acquisition_unassigned_title' => ':count pièces sans décision',
+    'purchase_carrier_general' => 'Général',
+    'purchase_carrier_split' => 'réparti',
     'acquisition_unassigned_desc' => 'achats dont on ne sait pas encore s’ils sont une acquisition',
     'acquisition_skip_selected' => 'Sélection (:count) : pas une acquisition',
     'acquisition_record' => 'Saisir comme acquisition',

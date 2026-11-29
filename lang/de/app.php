@@ -3357,6 +3357,8 @@ return [
     'steering_general_job' => 'nur Gebuchtes',
     'acquisition_from_receipt' => 'Verknüpft mit Beleg',
     'acquisition_unassigned_title' => ':count Belege ohne Entscheid',
+    'purchase_carrier_general' => 'Allgemein',
+    'purchase_carrier_split' => 'aufgeteilt',
     'acquisition_unassigned_desc' => 'Einkäufe, bei denen noch offen ist, ob sie eine Anschaffung sind',
     'acquisition_skip_selected' => 'Ausgewählte (:count): keine Anschaffung',
     'acquisition_record' => 'Als Anschaffung erfassen',

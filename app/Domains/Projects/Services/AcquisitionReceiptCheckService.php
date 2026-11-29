@@ -121,6 +121,8 @@ class AcquisitionReceiptCheckService
             ->where('organization_id', $organizationId)
             ->where('is_posted', true)
             ->whereNull('reversal_of_entry_id')
+            // A purchase taken back by a reversal is none.
+            ->whereNotExists(fn ($q) => $q->from('journal_entries as reversals')->whereColumn('reversals.reversal_of_entry_id', 'journal_entries.id'))
             ->whereBetween('date', ["{$year}-01-01", "{$year}-12-31"])
             ->whereNotExists(fn ($q) => $q->from('acquisitions')->whereColumn('acquisitions.journal_entry_id', 'journal_entries.id'))
             ->whereNotExists(fn ($q) => $q->from('acquisition_skips')->whereColumn('acquisition_skips.journal_entry_id', 'journal_entries.id'))
@@ -159,7 +161,7 @@ class AcquisitionReceiptCheckService
                 'net' => $net,
                 'gross' => $gross,
                 // The rate the VAT on the receipt makes of its net.
-                'vat_rate' => Money::isPositive($vat) && Money::isPositive($net) ? bcadd(bcadd(bcdiv(bcmul($vat, '100', 6), $net, 6), '0.05', 1), '0', 2) : null,
+                'vat_rate' => self::rateOf($vat, $net),
             ];
         }
 
@@ -185,17 +187,23 @@ class AcquisitionReceiptCheckService
         return in_array($entryId, array_column($this->unassigned($organizationId, $year), 'journal_entry_id'), true);
     }
 
-    private function isMoney(string $code): bool
+    /** The VAT rate the input tax on a receipt makes of its net, to one decimal. */
+    public static function rateOf(string $vat, string $net): ?string
+    {
+        return Money::isPositive($vat) && Money::isPositive($net) ? bcadd(bcadd(bcdiv(bcmul($vat, '100', 6), $net, 6), '0.05', 1), '0', 2) : null;
+    }
+
+    public function isMoney(string $code): bool
     {
         return collect(self::MONEY_PREFIXES)->contains(fn (string $prefix) => str_starts_with($code, $prefix));
     }
 
-    private function isAsset(string $code): bool
+    public function isAsset(string $code): bool
     {
         return preg_match('/^1[5-7]/', $code) === 1;
     }
 
-    private function isCost(string $code): bool
+    public function isCost(string $code): bool
     {
         return preg_match('/^[46]/', $code) === 1;
     }
@@ -280,7 +288,7 @@ class AcquisitionReceiptCheckService
      * @param  Collection<int, string>  $entryIds
      * @return Collection<string, Collection<int, \stdClass>>
      */
-    private function linesOf(Collection $entryIds): Collection
+    public function linesOf(Collection $entryIds): Collection
     {
         return DB::table('transaction_lines')
             ->join('accounts', 'accounts.id', '=', 'transaction_lines.account_id')

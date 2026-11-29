@@ -3420,6 +3420,8 @@ return [
     'steering_general_job' => 'booked only',
     'acquisition_from_receipt' => 'Linked to receipt',
     'acquisition_unassigned_title' => ':count receipts without a decision',
+    'purchase_carrier_general' => 'General',
+    'purchase_carrier_split' => 'split',
     'acquisition_unassigned_desc' => 'purchases not yet said to be an acquisition or not',
     'acquisition_skip_selected' => 'Selected (:count): no acquisition',
     'acquisition_record' => 'Record as acquisition',
