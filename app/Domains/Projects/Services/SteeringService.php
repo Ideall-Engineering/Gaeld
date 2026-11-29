@@ -54,6 +54,7 @@ class SteeringService
         private PlanActualService $plans,
         private GeneralCostsService $generalCosts,
         private InstallmentPlanService $installmentPlans,
+        private YearResultService $yearResults,
     ) {}
 
     /**
@@ -433,6 +434,7 @@ class SteeringService
         $outlook = $expected !== null && $expectedNext !== null && $year === (int) now()->year
             ? $this->expected->outlook($organizationId, [$year => $open, $year + 1 => $openNext], [$year => $expected, $year + 1 => $expectedNext], $openInvoices)
             : null;
+        $totals = $this->totals($rows);
 
         return [
             'year' => $year,
@@ -458,8 +460,11 @@ class SteeringService
             'expected_expenses' => $expected,
             'expected_expenses_next_year' => $expectedNext,
             'outlook' => $outlook,
+            // The whole year: opening, booked, expected, and what is left
+            // after the performance pay. Not for the inner call.
+            'year_result' => $expected === null ? null : $this->yearResults->forYear($organizationId, $year, $open, $expected, $totals['play'], $outlook),
             'done_without_revenue' => $this->doneWithoutRevenue($organizationId, $projects, $byId),
-            'totals' => $this->totals($rows),
+            'totals' => $totals,
         ];
     }
 

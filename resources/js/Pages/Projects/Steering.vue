@@ -153,6 +153,10 @@ function removePlanned(row) {
   router.delete(`/projects/steering/planned-expenses/${row.id}`, { preserveScroll: true })
 }
 
+// The whole year: opening, booked, still expected, and what is left once
+// the performance pay is paid out (the figure to steer towards zero).
+const yearResult = computed(() => props.steering.year_result ?? null)
+
 // What is still expected all in all, per year, and month by month with the
 // bank balance (running year only).
 const outlookMonths = computed(() => props.steering.outlook?.months ?? [])
@@ -488,6 +492,72 @@ function removeItem(item) {
         </CardContent>
       </Card>
 
+      <Card v-if="yearResult" id="year-result">
+        <CardHeader><CardTitle>{{ t('steering_year_result', { year }) }}</CardTitle></CardHeader>
+        <CardContent>
+          <p class="mb-3 text-sm text-[hsl(var(--muted-foreground))]">{{ t('steering_year_result_desc') }}</p>
+          <div class="overflow-x-auto">
+            <table class="w-full max-w-xl text-sm">
+              <tbody>
+                <tr class="text-[hsl(var(--muted-foreground))]">
+                  <td class="py-1">{{ t('steering_year_opening_equity') }}</td>
+                  <td class="py-1 text-right tabular-nums">{{ formatCurrency(yearResult.opening_equity) }}</td>
+                </tr>
+                <tr class="border-b border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))]">
+                  <td class="pb-2 pt-1">{{ t('steering_year_opening_bank') }}</td>
+                  <td class="pb-2 pt-1 text-right tabular-nums">{{ formatCurrency(yearResult.opening_bank) }}</td>
+                </tr>
+                <tr>
+                  <td class="pb-1 pt-2">{{ t('steering_year_booked_revenue') }}</td>
+                  <td class="pb-1 pt-2 text-right tabular-nums">{{ formatCurrency(yearResult.booked_revenue) }}</td>
+                </tr>
+                <tr>
+                  <td class="py-1">{{ t('steering_year_booked_expenses') }}</td>
+                  <td class="py-1 text-right tabular-nums">{{ formatCurrency(out(yearResult.booked_expenses)) }}</td>
+                </tr>
+                <tr>
+                  <td class="py-1">{{ t('steering_outlook_income') }}</td>
+                  <td class="py-1 text-right tabular-nums">{{ formatCurrency(yearResult.expected_income) }}</td>
+                </tr>
+                <tr class="border-b border-[hsl(var(--border))]">
+                  <td class="py-1">{{ t('steering_outlook_expenses') }}</td>
+                  <td class="py-1 text-right tabular-nums">{{ formatCurrency(out(yearResult.expected_expenses)) }}</td>
+                </tr>
+                <tr class="font-semibold">
+                  <td class="py-2">{{ t('steering_year_profit_before') }}</td>
+                  <td class="py-2 text-right tabular-nums" :class="num(yearResult.profit_before) < 0 ? 'text-[hsl(var(--destructive))]' : ''">{{ formatCurrency(yearResult.profit_before) }}</td>
+                </tr>
+                <tr class="border-b border-[hsl(var(--border))]">
+                  <td class="py-1">{{ t('steering_year_play') }}</td>
+                  <td class="py-1 text-right tabular-nums">{{ formatCurrency(out(yearResult.play)) }}</td>
+                </tr>
+                <tr class="font-semibold">
+                  <td class="pt-2">{{ t('steering_year_profit_after') }}</td>
+                  <td class="pt-2 text-right tabular-nums" :class="num(yearResult.profit_after) < 0 ? 'text-[hsl(var(--destructive))]' : ''">{{ formatCurrency(yearResult.profit_after) }}</td>
+                </tr>
+                <tr v-if="num(yearResult.profit_after) !== 0" class="text-xs text-[hsl(var(--muted-foreground))]">
+                  <td class="pb-1" colspan="2">{{ t(num(yearResult.profit_after) < 0 ? 'steering_year_profit_after_minus' : 'steering_year_profit_after_plus') }}</td>
+                </tr>
+                <tr class="text-[hsl(var(--muted-foreground))]">
+                  <td class="pb-1 pt-3">{{ t('steering_year_equity_end') }}</td>
+                  <td class="pb-1 pt-3 text-right tabular-nums">{{ formatCurrency(yearResult.equity_end) }}</td>
+                </tr>
+                <template v-if="yearResult.bank_end !== null">
+                  <tr class="text-[hsl(var(--muted-foreground))]">
+                    <td class="py-1">{{ t('steering_outlook_bank_end') }}</td>
+                    <td class="py-1 text-right tabular-nums">{{ formatCurrency(yearResult.bank_end) }}</td>
+                  </tr>
+                  <tr class="font-semibold">
+                    <td class="py-1">{{ t('steering_year_bank_end_after') }}</td>
+                    <td class="py-1 text-right tabular-nums" :class="num(yearResult.bank_end_after) < 0 ? 'text-[hsl(var(--destructive))]' : ''">{{ formatCurrency(yearResult.bank_end_after) }}</td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader><CardTitle>{{ t('steering_outlook') }}</CardTitle></CardHeader>
         <CardContent>
@@ -791,6 +861,11 @@ function removeItem(item) {
                 <tr v-if="num(expected.by_source.vat) !== 0" class="text-[hsl(var(--muted-foreground))]">
                   <td class="pb-2" colspan="4">{{ t('steering_expected_vat_total') }}</td>
                   <td class="pb-2 text-right tabular-nums">{{ formatCurrency(expected.by_source.vat) }}</td>
+                  <td></td>
+                </tr>
+                <tr v-if="num(expected.by_source.liability) !== 0" class="text-[hsl(var(--muted-foreground))]">
+                  <td class="pb-2" colspan="4">{{ t('steering_expected_liability_total') }}</td>
+                  <td class="pb-2 text-right tabular-nums">{{ formatCurrency(expected.by_source.liability) }}</td>
                   <td></td>
                 </tr>
               </tbody>

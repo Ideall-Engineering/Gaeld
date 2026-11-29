@@ -3,6 +3,7 @@
 namespace App\Domains\Projects\Services;
 
 use App\Domains\Accounting\Constants\AccountCode;
+use App\Domains\Accounting\Enums\AccountType;
 use App\Domains\Accounting\Models\Account;
 use App\Domains\Accounting\Models\VatRate;
 use App\Domains\Accounting\Services\LedgerQueryService;
@@ -27,11 +28,12 @@ use Illuminate\Support\Carbon;
  * The expenses still expected in a year (spec 012): salaries and the
  * employer's social contributions from the payroll preview, the due days of
  * recurring expenses, expenses not yet posted, ordered acquisitions, single
- * expenses entered by hand, what cost blocks still plan beyond all that, and
- * the VAT owed to the tax authorities.
+ * expenses entered by hand, what cost blocks still plan beyond all that, the
+ * VAT owed to the tax authorities, and what is booked as owed but not paid.
  *
- * Amounts are net. VAT is a payment, not a cost: it is listed and carried
- * into the bank outlook (gross) but kept out of the net total.
+ * Amounts are net. VAT and booked liabilities are payments, not costs: they
+ * are listed and carried into the bank outlook (gross) but kept out of the
+ * net total.
  *
  * Nothing counts twice: a posted or externally booked salary slip takes its
  * month out, a recurring expense moves its next due date on once it is
@@ -47,7 +49,16 @@ class ExpectedExpensesService
     public const VAT_DUE_DAYS = 60;
 
     /** @var list<string> */
-    public const SOURCES = ['salary', 'social', 'recurring', 'expense', 'acquisition', 'planned', 'block', 'vat'];
+    public const SOURCES = ['salary', 'social', 'recurring', 'expense', 'acquisition', 'planned', 'block', 'vat', 'liability'];
+
+    /** Sources that are payments only: their cost is booked or none at all. */
+    private const PAYMENTS = ['vat', 'liability'];
+
+    /** Groups of the short-term liabilities: what is owed and due soon. */
+    private const SHORT_TERM_LIABILITIES = ['20', '21', '22', '23'];
+
+    /** The VAT accounts: what they owe is listed by quarter. */
+    private const VAT_ACCOUNTS = [AccountCode::VAT_OUTPUT, AccountCode::VAT_PAYABLE_AFC, AccountCode::VAT_ACQUISITION_TAX_PAYABLE];
 
     public function __construct(
         private GeneratePayrollRunAction $payroll,
@@ -85,6 +96,9 @@ class ExpectedExpensesService
         ];
         if ($year >= $current) {
             $rows = [...$rows, ...$this->blockRests($organizationId, $year, $today, $rows)];
+        }
+        if ($year === $current) {
+            $rows = [...$rows, ...$this->liabilities($organizationId, $today)];
         }
 
         // Dated rows by day, those without a date at the end.
@@ -530,9 +544,50 @@ class ExpectedExpensesService
     }
 
     /**
-     * What the active bank accounts hold today in the ledger.
+     * What is booked as owed today and not paid: social insurance, creditors
+     * and accruals. The cost is in the result already, the money still
+     * leaves the bank; an amount paid ahead comes off. Undated, since the
+     * ledger does not know when it is due. VAT has its own rows, and an
+     * account kept as a bank account counts in the bank balance.
+     *
+     * @return list<array<string, mixed>>
      */
-    private function bankBalance(string $organizationId, Carbon $today): string
+    private function liabilities(string $organizationId, Carbon $today): array
+    {
+        $atBank = BankAccount::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->whereNotNull('account_id')
+            ->pluck('account_id')
+            ->all();
+        $accounts = Account::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->where('type', AccountType::Liability->value)
+            ->where(function ($query): void {
+                foreach (self::SHORT_TERM_LIABILITIES as $prefix) {
+                    $query->orWhere('code', 'like', $prefix.'%');
+                }
+            })
+            ->whereNotIn('code', self::VAT_ACCOUNTS)
+            ->whereNotIn('id', $atBank)
+            ->orderBy('code')
+            ->get();
+
+        $rows = [];
+        foreach ($accounts as $account) {
+            $owed = $this->ledger->accountBalance((int) $account->id, null, $today->toDateString());
+            if (Money::compare($owed, '0') !== 0) {
+                $rows[] = $this->row(null, 'liability', (string) $account->name, (string) $account->code, '0.00', $owed,
+                    link: '/accounting/chart-of-accounts');
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * What the active bank accounts hold on a day in the ledger.
+     */
+    public function bankBalance(string $organizationId, Carbon $today): string
     {
         $balance = '0.00';
         $accounts = BankAccount::withoutGlobalScopes()
@@ -579,8 +634,8 @@ class ExpectedExpensesService
     }
 
     /**
-     * One expected row. VAT rows are payments: their amount is what is owed,
-     * and they stay out of the net result.
+     * One expected row. VAT and liability rows are payments: their amount is
+     * what is owed, and they stay out of the net result.
      *
      * @return array<string, mixed>
      */
@@ -594,9 +649,9 @@ class ExpectedExpensesService
             'month' => $month,
             'quarter' => $quarter,
             'account' => $account,
-            'amount' => $source === 'vat' ? $gross : $amount,
+            'amount' => in_array($source, self::PAYMENTS, true) ? $gross : $amount,
             'gross' => $gross,
-            'in_result' => $source !== 'vat',
+            'in_result' => ! in_array($source, self::PAYMENTS, true),
             'overdue' => $overdue,
             'link' => $link,
         ];

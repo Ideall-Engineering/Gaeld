@@ -1,0 +1,183 @@
+<?php
+
+namespace Tests\Feature\Projects;
+
+use App\Domains\Accounting\DTOs\JournalEntryData;
+use App\Domains\Accounting\DTOs\JournalLineData;
+use App\Domains\Accounting\Enums\AccountType;
+use App\Domains\Accounting\Models\Account;
+use App\Domains\Accounting\Services\LedgerService;
+use App\Domains\Banking\Models\BankAccount;
+use App\Domains\Payroll\Models\Employee;
+use App\Domains\Projects\Enums\ProjectStatus;
+use App\Domains\Projects\Models\PlannedExpense;
+use App\Domains\Projects\Models\ProjectShare;
+use App\Domains\Projects\Models\SteeringItem;
+use App\Domains\Projects\Services\ExpectedExpensesService;
+use App\Domains\Projects\Services\SteeringService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+use Inertia\Testing\AssertableInertia;
+use Tests\TestCase;
+use Tests\Traits\BuildsPostedJournalEntries;
+use Tests\Traits\BuildsProjects;
+use Tests\Traits\WithAuthenticatedOrganization;
+
+/**
+ * The result of the whole year on the steering page: from the opening over
+ * what is booked and still expected to what is left once the performance pay
+ * is paid out, and the booked liabilities the bank outlook has to pay.
+ */
+class YearResultTest extends TestCase
+{
+    use BuildsPostedJournalEntries, BuildsProjects, RefreshDatabase, WithAuthenticatedOrganization;
+
+    private Employee $anna;
+
+    private Account $equity;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow('2026-10-20 10:00:00');
+        $this->setUpOrganization();
+        $this->setUpPostedEntryFixtures();
+        $this->enableProjects();
+
+        // Not on the payroll: the example is about jobs, costs and the bank.
+        $this->anna = Employee::factory()->for($this->organization)->create([
+            'first_name' => 'Anna', 'last_name' => 'A', 'is_active' => false, 'gross_salary' => '0.00', 'expense_allowance' => '0.00',
+        ]);
+        $this->equity = $this->makeAccount('2800', 'Capital', AccountType::Equity);
+        BankAccount::create(['uuid' => (string) Str::uuid(), 'organization_id' => $this->organization->id, 'account_id' => $this->bank->id, 'name' => 'Main', 'currency' => 'CHF', 'is_active' => true]);
+        $this->postSimpleEntry('2026-01-01', 'OPENING-2026', '5000.00', $this->bank, $this->equity);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_the_year_runs_from_the_opening_to_what_is_left_after_the_performance_pay(): void
+    {
+        $this->workedExample();
+
+        $result = app(SteeringService::class)->forYear($this->organization->id, 2026)['year_result'];
+
+        $this->assertSame([
+            'opening_equity' => '5000.00',
+            'opening_bank' => '5000.00',
+            'booked_revenue' => '10000.00',
+            'booked_expenses' => '4000.00',
+            'booked_result' => '6000.00',
+            'expected_income' => '3000.00',
+            'expected_expenses' => '1000.00',
+            // 6000 booked, 3000 to come, 1000 to pay.
+            'profit_before' => '8000.00',
+            // Anna: 13000 from her jobs less 2000 drawn.
+            'play' => '11000.00',
+            // The 4000 of costs nobody bears and the 1000 still planned.
+            'profit_after' => '-3000.00',
+            'equity_end' => '2000.00',
+            // Today 11000, the job brings 3000, the premium costs 1000.
+            'bank_end' => '13000.00',
+            'bank_end_after' => '2000.00',
+        ], $result);
+    }
+
+    public function test_a_past_year_has_no_bank_outlook_and_the_inner_call_no_year_result(): void
+    {
+        $this->workedExample();
+
+        $past = app(SteeringService::class)->forYear($this->organization->id, 2025)['year_result'];
+        $this->assertSame('0.00', $past['opening_equity']);
+        $this->assertSame('0.00', $past['profit_before']);
+        $this->assertNull($past['bank_end']);
+        $this->assertNull($past['bank_end_after']);
+
+        $this->assertNull(app(SteeringService::class)->forYear($this->organization->id, 2026, false)['year_result']);
+    }
+
+    public function test_the_page_carries_the_year_result(): void
+    {
+        $this->workedExample();
+
+        $this->actAsOrg()->get('/projects/steering?year=2026')->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('steering.year_result.profit_before', '8000.00')
+            ->where('steering.year_result.profit_after', '-3000.00'));
+    }
+
+    public function test_booked_liabilities_leave_the_bank_but_not_the_result(): void
+    {
+        $social = $this->makeAccount('2270', 'Social insurance', AccountType::Liability);
+        $insurance = $this->makeAccount('2272', 'Accident insurance', AccountType::Liability);
+        $vat = $this->makeAccount('2200', 'VAT', AccountType::Liability);
+        $loan = $this->makeAccount('2400', 'Loan', AccountType::Liability);
+        // Contributions booked as a cost, not paid yet.
+        $this->postSimpleEntry('2026-09-30', 'SOCIAL', '600.00', $this->expense, $social);
+        // A premium paid ahead: it comes off what is still owed.
+        $this->postSimpleEntry('2026-09-30', 'PREMIUM', '100.00', $insurance, $this->bank);
+        // VAT has its own rows, a loan is not due.
+        $this->postSimpleEntry('2026-09-30', 'VAT', '300.00', $this->bank, $vat);
+        $this->postSimpleEntry('2026-09-30', 'LOAN', '5000.00', $this->bank, $loan);
+
+        $data = app(ExpectedExpensesService::class)->forYear($this->organization->id, 2026);
+        $rows = collect($data['rows'])->where('source', 'liability')->values();
+
+        // Undated, by name like the other rows of a source.
+        $this->assertSame([['2272', 'Accident insurance', '-100.00', null], ['2270', 'Social insurance', '600.00', null]],
+            $rows->map(fn (array $r) => [$r['account'], $r['label'], $r['amount'], $r['date']])->all());
+        $this->assertFalse($rows[0]['in_result']);
+        $this->assertSame('500.00', $data['by_source']['liability']);
+        $this->assertSame('0.00', $data['total']);
+
+        // Owed today: next year starts without it.
+        $next = app(ExpectedExpensesService::class)->forYear($this->organization->id, 2027);
+        $this->assertSame([], collect($next['rows'])->where('source', 'liability')->all());
+
+        // Bank today 10200; the 500 are paid by the end of the year.
+        $steering = app(SteeringService::class)->forYear($this->organization->id, 2026);
+        $december = collect($steering['outlook']['months'])->firstWhere('key', '2026-12');
+        $this->assertSame('10200.00', $steering['outlook']['bank_today']);
+        $this->assertSame('9700.00', $december['bank']);
+        $this->assertSame('9700.00', $steering['year_result']['bank_end']);
+        // The cost is booked already: the result does not count it again.
+        $this->assertSame('0.00', $steering['year_result']['expected_expenses']);
+    }
+
+    public function test_an_account_of_a_bank_account_is_not_a_liability_to_pay(): void
+    {
+        // A credit card kept as a bank account: its balance is in the bank.
+        $card = $this->makeAccount('2100', 'Credit card', AccountType::Liability);
+        BankAccount::create(['uuid' => (string) Str::uuid(), 'organization_id' => $this->organization->id, 'account_id' => $card->id, 'name' => 'Card', 'currency' => 'CHF', 'is_active' => true]);
+        $this->postSimpleEntry('2026-09-30', 'CARD', '250.00', $this->expense, $card);
+
+        $data = app(ExpectedExpensesService::class)->forYear($this->organization->id, 2026);
+
+        $this->assertSame([], collect($data['rows'])->where('source', 'liability')->all());
+    }
+
+    /**
+     * Anna's two jobs (10000 booked, 3000 to come), 4000 of costs on no
+     * job, 2000 drawn and a premium of 1000 still planned.
+     */
+    private function workedExample(): void
+    {
+        $done = $this->makeProject('DONE');
+        $done->update(['status' => ProjectStatus::Done, 'expected_amount' => '10000.00']);
+        $job = $this->makeProject('JOB');
+        $job->update(['status' => ProjectStatus::InProgress, 'expected_amount' => '3000.00', 'billing_month' => '2026-12-01']);
+        foreach ([$done, $job] as $project) {
+            ProjectShare::create(['organization_id' => $this->organization->id, 'cost_center_id' => $project->id, 'employee_id' => $this->anna->id, 'share' => '100']);
+        }
+        app(LedgerService::class)->postEntry($this->organization->id, new JournalEntryData('2026-03-01', 'REV', 'x', [
+            new JournalLineData(accountId: (string) $this->bank->id, debit: '10000.00', credit: '0'),
+            new JournalLineData(accountId: (string) $this->revenue->id, debit: '0', credit: '10000.00', allocations: $this->whole($done)),
+        ]));
+        $this->postSimpleEntry('2026-04-01', 'COST', '4000.00', $this->expense, $this->bank);
+        SteeringItem::create(['organization_id' => $this->organization->id, 'year' => 2026, 'employee_id' => $this->anna->id, 'label' => 'Salary', 'amount' => '2000.00']);
+        PlannedExpense::create(['organization_id' => $this->organization->id, 'date' => '2026-11-15', 'label' => 'Premium', 'amount' => '1000.00', 'vat_amount' => '0.00']);
+    }
+}
