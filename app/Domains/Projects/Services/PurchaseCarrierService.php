@@ -3,14 +3,19 @@
 namespace App\Domains\Projects\Services;
 
 use App\Domains\Accounting\Constants\AccountCode;
+use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Payroll\Models\Employee;
+use App\Domains\Projects\DTOs\LineAllocationData;
 use App\Domains\Projects\Enums\AcquisitionStatus;
+use App\Domains\Projects\Enums\AllocationSource;
 use App\Domains\Projects\Models\Acquisition;
+use App\Domains\Projects\Models\AcquisitionSkip;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Support\Carrier;
 use App\Support\Money;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Who bears each purchase (spec 014). The ledger says what was bought; the
@@ -27,6 +32,8 @@ class PurchaseCarrierService
 
     public function __construct(
         private AcquisitionReceiptCheckService $receipts,
+        private LineAllocationService $allocations,
+        private AcquisitionService $acquisitions,
     ) {}
 
     /**
@@ -34,16 +41,17 @@ class PurchaseCarrierService
      * paid or owed from a money account, with a debit on an asset (15 to
      * 17) or a cost account (4, 6).
      *
+     * @param  list<string>|null  $entryIds  only these entries, whatever their date
      * @return list<array<string, mixed>>
      */
-    public function purchases(string $organizationId, string $from, string $to): array
+    public function purchases(string $organizationId, string $from, string $to, ?array $entryIds = null): array
     {
         $entries = DB::table('journal_entries')
             ->where('organization_id', $organizationId)
             ->where('is_posted', true)
             ->whereNull('reversal_of_entry_id')
             ->whereNotExists(fn ($q) => $q->from('journal_entries as reversals')->whereColumn('reversals.reversal_of_entry_id', 'journal_entries.id'))
-            ->whereBetween('date', [$from, $to])
+            ->when($entryIds !== null, fn ($q) => $q->whereIn('id', $entryIds), fn ($q) => $q->whereBetween('date', [$from, $to]))
             ->orderBy('date')
             ->orderBy('reference')
             ->get(['id', 'date', 'reference', 'description', 'document_url']);
@@ -162,6 +170,157 @@ class PurchaseCarrierService
             'groups' => $groups,
             'control' => $control,
         ];
+    }
+
+    /**
+     * Give each purchase its carrier: the old one is released (its
+     * acquisition, the allocations of its cost lines, its skip) and the new
+     * one set. All or nothing; the same carrier again changes nothing. The
+     * ledger is never written.
+     *
+     * @param  array<string, Carrier|null>  $targets  journal entry id => carrier
+     * @return array<string, string> journal entry id => previous carrier, for each one that changed
+     *
+     * @throws ValidationException
+     */
+    public function assign(string $organizationId, array $targets, ?int $userId = null): array
+    {
+        if ($targets === []) {
+            return [];
+        }
+        $rows = collect($this->purchases($organizationId, '', '', array_map('strval', array_keys($targets))))->keyBy('journal_entry_id');
+        $this->check($organizationId, $targets, $rows);
+
+        return DB::transaction(function () use ($organizationId, $targets, $rows, $userId): array {
+            $previous = [];
+            foreach ($targets as $entryId => $target) {
+                /** @var Carrier $target */
+                $row = $rows[$entryId];
+                $current = Carrier::parse($row['carrier']);
+                if ($current !== null && $current->equals($target)) {
+                    continue;
+                }
+                $entry = JournalEntry::withoutGlobalScopes()->findOrFail($entryId);
+                $this->release($entry, $row, $userId);
+                $this->apply($organizationId, $entry, $row, $target, $userId);
+
+                activity()
+                    ->performedOn($entry)
+                    ->withProperties(['organization_id' => $organizationId, 'old' => $row['carrier'], 'attributes' => $target->value()])
+                    ->event('purchase_carrier')
+                    ->log('Purchase carrier changed');
+                $previous[(string) $entryId] = $row['carrier'];
+            }
+
+            return $previous;
+        });
+    }
+
+    /**
+     * Everything that would stop a batch, before anything is written.
+     *
+     * @param  array<string, Carrier|null>  $targets
+     * @param  Collection<string, array<string, mixed>>  $rows
+     *
+     * @throws ValidationException
+     */
+    private function check(string $organizationId, array $targets, Collection $rows): void
+    {
+        $errors = [];
+        $jobs = Project::withoutGlobalScopes()->where('organization_id', $organizationId)->where('is_active', true)->pluck('id')->map(fn ($id) => (int) $id)->flip();
+        $people = Employee::withoutGlobalScopes()->where('organization_id', $organizationId)->where('is_active', true)->whereNull('deleted_at')->pluck('id')->flip();
+
+        foreach ($targets as $entryId => $target) {
+            $row = $rows[$entryId] ?? null;
+            $name = $row['reference'] ?? (string) $entryId;
+            $current = $row !== null ? Carrier::parse($row['carrier']) : null;
+            $errors[] = match (true) {
+                $row === null => __('app.purchase_carrier_not_a_purchase', ['entry' => $name]),
+                $target === null || $target->is(Carrier::SPLIT) => __('app.purchase_carrier_invalid', ['entry' => $name]),
+                $current !== null && $current->equals($target) => null,
+                $row['lock'] !== null => __('app.purchase_carrier_locked_'.$row['lock'], ['entry' => $name]),
+                $current?->is(Carrier::SPLIT) === true => __('app.purchase_carrier_locked_split', ['entry' => $name]),
+                $target->is(Carrier::JOB) && $row['has_assets'] => __('app.purchase_carrier_job_on_asset', ['entry' => $name]),
+                $target->is(Carrier::JOB) && ! isset($jobs[$target->id]) => __('app.purchase_carrier_invalid', ['entry' => $name]),
+                $target->is(Carrier::PERSON) && ! isset($people[$target->id]) => __('app.purchase_carrier_invalid', ['entry' => $name]),
+                $target->is(Carrier::GENERAL) && $row['has_assets'] && $this->owners($organizationId) === [] => __('app.purchase_carrier_invalid', ['entry' => $name]),
+                default => null,
+            };
+        }
+        $errors = array_values(array_filter($errors));
+        if ($errors !== []) {
+            throw ValidationException::withMessages(['carriers' => $errors]);
+        }
+    }
+
+    /**
+     * Take away what makes the current carrier: the one acquisition, the
+     * allocations of the cost lines, the skip.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function release(JournalEntry $entry, array $row, ?int $userId): void
+    {
+        if ($row['acquisition_id'] !== null) {
+            Acquisition::withoutGlobalScopes()->findOrFail($row['acquisition_id'])->delete();
+        }
+        $allocated = DB::table('line_allocations')->whereIn('transaction_line_id', $row['cost_lines'])->distinct()->pluck('transaction_line_id');
+        if ($allocated->isNotEmpty()) {
+            $this->allocations->replaceForEntry($entry, $allocated->mapWithKeys(fn ($id) => [(int) $id => []])->all(), AllocationSource::Bulk, $userId);
+        }
+        AcquisitionSkip::withoutGlobalScopes()->where('journal_entry_id', $entry->id)->get()->each->delete();
+    }
+
+    /**
+     * Set the new carrier: allocations for a job, an acquisition for a
+     * person, a skip or an acquisition shared by the owners for everyone.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function apply(string $organizationId, JournalEntry $entry, array $row, Carrier $target, ?int $userId): void
+    {
+        match ($target->type) {
+            Carrier::JOB => $this->allocations->replaceForEntry(
+                $entry,
+                collect($row['cost_lines'])->mapWithKeys(fn (int $id) => [$id => [new LineAllocationData(projectId: (int) $target->id, employeeId: null, source: AllocationSource::Bulk)]])->all(),
+                AllocationSource::Bulk,
+                $userId,
+            ),
+            Carrier::PERSON => $this->acquire($organizationId, $row, [(string) $target->id]),
+            Carrier::GENERAL => $row['has_assets']
+                ? $this->acquire($organizationId, $row, $this->owners($organizationId))
+                : AcquisitionSkip::withoutGlobalScopes()->firstOrCreate(['organization_id' => $organizationId, 'journal_entry_id' => $entry->id]),
+            default => null,
+        };
+    }
+
+    /**
+     * One article for the whole receipt, borne by the people in equal
+     * parts (four decimals, the last one taking the rest).
+     *
+     * @param  array<string, mixed>  $row
+     * @param  list<string>  $people
+     */
+    private function acquire(string $organizationId, array $row, array $people): Acquisition
+    {
+        $count = count($people);
+        $share = bcdiv('100', (string) $count, 4);
+        $shares = [];
+        foreach (array_values($people) as $index => $id) {
+            $shares[] = ['employee_id' => $id, 'share' => $index === $count - 1 ? bcsub('100', bcmul($share, (string) ($count - 1), 4), 4) : $share];
+        }
+        $item = trim((string) $row['description']) !== '' ? (string) $row['description'] : (string) ($row['reference'] ?? __('app.purchase_carrier_general'));
+
+        return $this->acquisitions->save(null, $organizationId, [
+            'item' => mb_substr($item, 0, 255),
+            'purchased_on' => $row['date'],
+            'quantity' => '1',
+            'unit_price' => $row['gross'],
+            'vat_rate' => $row['vat_rate'],
+            'net_amount' => $row['net'],
+            'journal_entry_id' => $row['journal_entry_id'],
+            'notes' => __('app.purchase_carrier_note'),
+        ], $shares);
     }
 
     /**

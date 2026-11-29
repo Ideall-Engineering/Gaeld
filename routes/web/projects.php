@@ -1,6 +1,7 @@
 <?php
 
 use App\Domains\Projects\Controllers\AcquisitionController;
+use App\Domains\Projects\Controllers\PurchaseCarrierController;
 use App\Domains\Projects\Controllers\AllocationReviewController;
 use App\Domains\Projects\Controllers\BudgetGroupController;
 use App\Domains\Projects\Controllers\InternalSettlementController;
@@ -32,6 +33,7 @@ Route::middleware(EnsureProjectsModule::class)->group(function () {
     Route::get('/projects/acquisitions/export', [AcquisitionController::class, 'export'])->name('projects.acquisitions.export');
     Route::post('/projects/acquisitions', [AcquisitionController::class, 'store'])->name('projects.acquisitions.store');
     Route::post('/projects/acquisitions/receipts/skip', [AcquisitionController::class, 'skip'])->name('projects.acquisitions.skip');
+    Route::post('/projects/purchases/carriers', [PurchaseCarrierController::class, 'store'])->name('projects.purchases.carriers');
     Route::put('/projects/acquisitions/{acquisition}', [AcquisitionController::class, 'update'])->name('projects.acquisitions.update');
     Route::post('/projects/acquisitions/{acquisition}/return', [AcquisitionController::class, 'returnPart'])->name('projects.acquisitions.return');
     Route::delete('/projects/acquisitions/{acquisition}', [AcquisitionController::class, 'destroy'])->name('projects.acquisitions.destroy');
