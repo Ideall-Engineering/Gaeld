@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\Projects;
 
+use App\Domains\Accounting\Enums\AccountType;
 use App\Domains\Api\Enums\TokenType;
 use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\AcquisitionSkip;
+use App\Domains\Projects\Models\BudgetGroup;
 use App\Domains\Projects\Models\LineAllocation;
 use App\Domains\Projects\Models\PurchaseSuggestion;
 use App\Domains\Projects\Services\PurchaseCarrierService;
@@ -74,8 +76,8 @@ class PurchaseSuggestionTest extends TestCase
     {
         // Direct costs (4) often belong to a job: never "everyone" from the
         // block alone, so they are not confirmed away with the general ones.
-        $material = $this->makeAccount('4010', 'Material', \App\Domains\Accounting\Enums\AccountType::Expense);
-        \App\Domains\Projects\Models\BudgetGroup::query()->sole()->accounts()->attach($material->id);
+        $material = $this->makeAccount('4010', 'Material', AccountType::Expense);
+        BudgetGroup::query()->sole()->accounts()->attach($material->id);
         $this->purchase('MAT', 'Cables', $material, '40.00');
 
         $this->assertArrayNotHasKey('MAT', $this->suggestions());
