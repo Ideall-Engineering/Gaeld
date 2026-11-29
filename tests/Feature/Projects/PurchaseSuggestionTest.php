@@ -70,6 +70,17 @@ class PurchaseSuggestionTest extends TestCase
         $this->assertArrayNotHasKey('NONE', $found);
     }
 
+    public function test_material_and_services_are_not_suggested_as_general(): void
+    {
+        // Direct costs (4) often belong to a job: never "everyone" from the
+        // block alone, so they are not confirmed away with the general ones.
+        $material = $this->makeAccount('4010', 'Material', \App\Domains\Accounting\Enums\AccountType::Expense);
+        \App\Domains\Projects\Models\BudgetGroup::query()->sole()->accounts()->attach($material->id);
+        $this->purchase('MAT', 'Cables', $material, '40.00');
+
+        $this->assertArrayNotHasKey('MAT', $this->suggestions());
+    }
+
     public function test_a_name_needs_exactly_one_person(): void
     {
         $this->person('Lea', 'Kim');

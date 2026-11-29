@@ -16,7 +16,9 @@ use Illuminate\Support\Collection;
  * 2. the carrier of the latest decided purchase with the same accounts and
  *    receipt text (numbers and dates aside), this year or the one before;
  * 3. the first or last name of exactly one active person in the text;
- * 4. everyone, when all its accounts are in a cost block of the year.
+ * 4. everyone, when all its accounts are running costs (6) in a cost block
+ *    of the year. Material and services (4) often belong to a job, so the
+ *    block alone never suggests everyone for them.
  *
  * A suggestion for a job that is closed, a person who left, or a job on a
  * receipt for equipment is passed over. Nothing is applied from here.
@@ -76,7 +78,7 @@ class PurchaseSuggestionService
                 $own !== null && $valid($own->carrier()) => [$own->carrier(), 'stored', $own->reason, $own->author],
                 $fromHistory !== null && $valid($fromHistory) => [$fromHistory, 'history', null, null],
                 $named !== null => [Carrier::person($named), 'name', null, null],
-                ! $hasAssets && collect($accounts)->every(fn (string $code) => isset($blockAccounts[$code])) => [Carrier::general(), 'block', null, null],
+                ! $hasAssets && collect($accounts)->every(fn (string $code) => isset($blockAccounts[$code]) && str_starts_with($code, '6')) => [Carrier::general(), 'block', null, null],
                 default => null,
             };
             if ($suggestion !== null) {
