@@ -370,7 +370,7 @@ class PurchaseCarrierService
         $name = $row['reference'] ?? (string) $row['journal_entry_id'];
         $current = Carrier::parse($row['carrier']);
 
-        return match (true) {
+        $error = match (true) {
             $target === null || $target->is(Carrier::SPLIT) => __('app.purchase_carrier_invalid', ['entry' => $name]),
             $current !== null && $current->equals($target) => null,
             $row['lock'] !== null => __('app.purchase_carrier_locked_'.$row['lock'], ['entry' => $name]),
@@ -383,6 +383,8 @@ class PurchaseCarrierService
             $target->is(Carrier::GENERAL) && $row['has_assets'] && $this->owners($organizationId) === [] => __('app.purchase_carrier_invalid', ['entry' => $name]),
             default => null,
         };
+
+        return is_string($error) ? $error : null;
     }
 
     /**

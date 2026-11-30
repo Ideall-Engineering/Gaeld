@@ -13,6 +13,7 @@ use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Services\PurchaseCarrierService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 use Tests\Traits\BuildsPostedJournalEntries;
@@ -158,7 +159,7 @@ class JournalEntryLinesApiTest extends TestCase
     }
 
     /** @param  array<string, mixed>  $payload */
-    private function postEntry(array $payload): \Illuminate\Testing\TestResponse
+    private function postEntry(array $payload): TestResponse
     {
         return $this->withToken($this->token)->withHeaders(['Idempotency-Key' => 'k-'.md5(json_encode($payload))])->postJson('/api/v1/journal-entries', $payload);
     }

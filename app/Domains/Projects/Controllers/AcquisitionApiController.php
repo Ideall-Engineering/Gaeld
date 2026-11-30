@@ -7,7 +7,6 @@ use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Models\PurchaseSuggestion;
 use App\Domains\Projects\Queries\ProjectQuery;
 use App\Domains\Projects\Requests\AcquisitionRequest;
-use App\Domains\Projects\Services\AcquisitionReceiptCheckService;
 use App\Domains\Projects\Services\AcquisitionService;
 use App\Domains\Projects\Services\PurchaseCarrierService;
 use App\Domains\Projects\Services\PurchaseSuggestionService;

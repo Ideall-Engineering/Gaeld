@@ -234,6 +234,7 @@ class AcquisitionService
                 'warranty_until' => $article->warranty_until?->toDateString(),
                 'return_due' => $returnDue,
                 'journal_entry_id' => $article->journal_entry_id,
+                'transaction_line_id' => $article->transaction_line_id,
                 'journal_reference' => $article->journalEntry?->reference,
                 'notes' => $article->notes,
                 'people' => $article->people->sortBy('id')->values()->map(fn (Employee $e) => [

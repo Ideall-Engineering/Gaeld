@@ -5,6 +5,7 @@ namespace App\Domains\Projects\Services;
 use App\Domains\Accounting\DTOs\JournalLineData;
 use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Accounting\Models\TransactionLine;
+use App\Domains\Projects\DTOs\LineAllocationData;
 use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\AcquisitionSkip;
 use App\Domains\Projects\Models\PurchaseSuggestion;
@@ -44,10 +45,14 @@ class PurchaseLineLinks
             if ($own->isEmpty() && ! isset($skips[$lineId]) && $suggestion === null) {
                 continue;
             }
+            /** @var list<array{id: int, item: string}> $listed */
+            $listed = $own->map(fn (Acquisition $a) => ['id' => (int) $a->id, 'item' => (string) $a->item])->values()->all();
+            /** @var array<string, mixed>|null $stored */
+            $stored = $suggestion?->only(['organization_id', 'journal_entry_id', 'cost_center_id', 'employee_id', 'is_general', 'reason', 'author']);
             $captured[$index] = [
-                'articles' => $own->map(fn (Acquisition $a) => ['id' => (int) $a->id, 'item' => (string) $a->item])->values()->all(),
+                'articles' => $listed,
                 'skip' => isset($skips[$lineId]),
-                'suggestion' => $suggestion?->only(['organization_id', 'journal_entry_id', 'cost_center_id', 'employee_id', 'is_general', 'reason', 'author']),
+                'suggestion' => $stored,
             ];
         }
 
@@ -58,7 +63,7 @@ class PurchaseLineLinks
      * Hang the captured links on the successor of their line.
      *
      * @param  array<int, array{articles: list<array{id: int, item: string}>, skip: bool, suggestion: array<string, mixed>|null}>  $captured
-     * @param  array<int, array{account_id: string, debit: string, credit: string, allocations: array<int, \App\Domains\Projects\DTOs\LineAllocationData>}>  $before  the lines as captureLines() gave them
+     * @param  array<int, array{account_id: string, debit: string, credit: string, allocations: array<int, LineAllocationData>}>  $before  the lines as captureLines() gave them
      * @param  list<array{0: TransactionLine, 1: JournalLineData}>  $rebuilt
      *
      * @throws ValidationException when an article's line has no clear successor

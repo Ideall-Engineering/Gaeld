@@ -131,7 +131,7 @@ const editing = ref(null)
 const blank = () => ({
   item: '', category: '', supplier: '', purchased_on: new Date().toISOString().slice(0, 10),
   quantity: '1', unit_price: '', vat_rate: props.defaultVatRate, net_amount: '', status: 'delivered',
-  return_until: '', warranty_until: '', journal_entry_id: '', notes: '',
+  return_until: '', warranty_until: '', journal_entry_id: '', transaction_line_id: '', notes: '',
   people: [{ employee_id: '', share: '100' }],
 })
 const form = useForm(blank())
@@ -156,7 +156,7 @@ function openEdit(row) {
     item: row.item, category: row.category ?? '', supplier: row.supplier ?? '', purchased_on: row.purchased_on,
     quantity: String(row.quantity), unit_price: String(row.unit_price), vat_rate: row.vat_rate ?? '', net_amount: String(row.net_amount),
     status: row.status, return_until: row.return_until ?? '', warranty_until: row.warranty_until ?? '',
-    journal_entry_id: row.journal_entry_id ?? '', notes: row.notes ?? '',
+    journal_entry_id: row.journal_entry_id ?? '', transaction_line_id: row.transaction_line_id ? String(row.transaction_line_id) : '', notes: row.notes ?? '',
     people: row.people.map(p => ({ employee_id: p.employee_id, share: String(Number(p.share)) })),
   })
   // Only a net typed in by hand stays; a computed one follows quantity,
@@ -208,6 +208,17 @@ function returnArticle(mismatch, article) {
 }
 
 // The reference of the receipt an article is linked to.
+// Spec 015: the purchase lines of the linked receipt, when it has several.
+const purchaseRows = computed(() => [...(props.purchases.open ?? []), ...(props.purchases.groups ?? []).flatMap(g => g.rows)])
+const lineOptions = computed(() => {
+  const lines = purchaseRows.value.filter(r => r.journal_entry_id === form.journal_entry_id)
+  const unique = [...new Map(lines.map(r => [r.transaction_line_id, r])).values()]
+  if (!unique.some(r => r.lines > 1)) return []
+  return [
+    { value: '', label: t('acquisition_line_whole') },
+    ...unique.map(r => ({ value: String(r.transaction_line_id), label: `${r.line_text || r.description || r.reference} · ${r.account} · ${formatCurrency(r.net)}` })),
+  ]
+})
 const purchaseReference = id => [...(props.purchases.open ?? []), ...(props.purchases.groups ?? []).flatMap(g => g.rows)].find(r => r.journal_entry_id === id)?.reference
 const peopleError = computed(() => form.errors.people || Object.entries(form.errors).find(([k]) => k.startsWith('people.'))?.[1])
 </script>
@@ -357,6 +368,7 @@ const peopleError = computed(() => form.errors.people || Object.entries(form.err
           {{ t('acquisition_from_receipt') }}
           <Link :href="`/accounting/journal-entries/${form.journal_entry_id}`" class="underline hover:no-underline" target="_blank">{{ purchaseReference(form.journal_entry_id) ?? t('journal_entry') }}</Link>
         </p>
+        <FormSelect v-if="lineOptions.length" id="transaction_line_id" v-model="form.transaction_line_id" :label="t('acquisition_line')" :options="lineOptions" :error="form.errors.transaction_line_id" />
         <FormInput id="item" v-model="form.item" :label="t('acquisition_item')" :error="form.errors.item" required />
         <div class="grid gap-4 sm:grid-cols-3">
           <FormInput id="category" v-model="form.category" :label="t('acquisition_category')" :error="form.errors.category" />

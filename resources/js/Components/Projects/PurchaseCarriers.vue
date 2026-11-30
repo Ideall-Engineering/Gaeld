@@ -2,6 +2,8 @@
 // Spec 014: who bears each purchase. Open purchases with a suggestion to
 // take over or a carrier to choose; below, every decided purchase by its
 // carrier, to move with the same choice, and a control that it adds up.
+// Spec 015: every row is one purchase line; the lines of a receipt with
+// several of them sit under a header that assigns them all at once.
 import Button from '@/Components/UI/Button.vue'
 import ConfirmDialog from '@/Components/UI/ConfirmDialog.vue'
 import SearchableSelect from '@/Components/UI/SearchableSelect.vue'
@@ -51,47 +53,67 @@ const showGeneral = ref(false)
 
 const sending = ref(false)
 const chosen = ref({})
+// One purchase line: its receipt and its line.
+const keyOf = row => `${row.journal_entry_id}#${row.transaction_line_id}`
+const item = (row, carrier) => ({ journal_entry_id: row.journal_entry_id, line_id: row.transaction_line_id, carrier })
 function send(items, after = () => {}) {
   if (!items.length) return
   sending.value = true
+  const keys = items.map(i => `${i.journal_entry_id}#${i.line_id ?? ''}`)
   router.post('/projects/purchases/carriers', { items }, {
     preserveScroll: true,
-    onSuccess: () => { after(); picked.value = picked.value.filter(id => !items.some(i => i.journal_entry_id === id)) },
-    onFinish: () => { sending.value = false; items.forEach(i => { delete chosen.value[i.journal_entry_id] }) },
+    onSuccess: () => { after(); picked.value = picked.value.filter(k => !keys.includes(k) && !items.some(i => i.line_id === null && k.startsWith(`${i.journal_entry_id}#`))) },
+    onFinish: () => { sending.value = false; keys.forEach(k => { delete chosen.value[k] }) },
   })
 }
-const accept = row => send([{ journal_entry_id: row.journal_entry_id, carrier: row.suggestion.carrier }])
-const choose = (row, value) => value && send([{ journal_entry_id: row.journal_entry_id, carrier: value }])
+const accept = row => send([item(row, row.suggestion.carrier)])
+const choose = (row, value) => value && send([item(row, value)])
+// A whole receipt: every open line of it.
+const chooseReceipt = (receipt, value) => value && send([{ journal_entry_id: receipt.journal_entry_id, line_id: null, carrier: value }])
 
 // Several at once.
 const picked = ref([])
-const pickedRows = computed(() => open.value.filter(r => picked.value.includes(r.journal_entry_id)))
+const pickedRows = computed(() => open.value.filter(r => picked.value.includes(keyOf(r))))
 const pickedWithSuggestion = computed(() => pickedRows.value.filter(r => r.suggestion))
 const bulkChoice = ref(null)
 function assignPicked(value) {
   if (!value) return
   // A job takes no equipment: those stay picked.
   const rows = pickedRows.value.filter(r => !(value.startsWith('job:') && r.has_assets))
-  send(rows.map(r => ({ journal_entry_id: r.journal_entry_id, carrier: value })), () => { bulkChoice.value = null })
+  send(rows.map(r => item(r, value)), () => { bulkChoice.value = null })
 }
 const bulkOptions = computed(() => optionsFor(null))
 function togglePicked(rows, on) {
-  const ids = rows.map(r => r.journal_entry_id)
-  picked.value = on ? [...new Set([...picked.value, ...ids])] : picked.value.filter(id => !ids.includes(id))
+  const keys = rows.map(keyOf)
+  picked.value = on ? [...new Set([...picked.value, ...keys])] : picked.value.filter(k => !keys.includes(k))
 }
 
 // Everyone for all the general suggestions, after a question.
 const confirmingAll = ref(false)
 function confirmAll() {
-  send(generalSuggested.value.map(r => ({ journal_entry_id: r.journal_entry_id, carrier: 'general' })), () => { confirmingAll.value = false })
+  send(generalSuggested.value.map(r => item(r, 'general')), () => { confirmingAll.value = false })
 }
 
-// Undo the last change: the carriers it replaced.
+// Undo the last change: the carriers it replaced, line by line.
 const undo = computed(() => page.props.flash?.purchase_undo ?? null)
-const undoCount = computed(() => (undo.value ? Object.keys(undo.value).length : 0))
+const undoCount = computed(() => (Array.isArray(undo.value) ? undo.value.length : 0))
 function undoLast() {
-  send(Object.entries(undo.value ?? {}).map(([id, carrier]) => ({ journal_entry_id: id, carrier })))
+  send(Array.isArray(undo.value) ? undo.value : [])
 }
+
+// The lines to clarify by receipt: a receipt with several open lines shows a
+// header with all of them, collapsed until opened.
+const receipts = computed(() => {
+  const byEntry = new Map()
+  toClarify.value.forEach(row => {
+    if (!byEntry.has(row.journal_entry_id)) byEntry.set(row.journal_entry_id, { ...row, rows: [] })
+    byEntry.get(row.journal_entry_id).rows.push(row)
+  })
+  return [...byEntry.values()].map(r => ({ ...r, hasAssets: r.rows.some(x => x.has_assets), openNet: r.rows.reduce((s, x) => s + num(x.net), 0) }))
+})
+const openReceipts = ref({})
+// A line is known by its own text, else its receipt's.
+const textOf = row => row.line_text || row.description || row.reference
 const errors = computed(() => {
   const e = page.props.errors ?? {}
   return Object.entries(e).filter(([k]) => k === 'carriers' || k.startsWith('items')).map(([, v]) => v)
@@ -109,7 +131,7 @@ const expanded = ref({})
 const matches = row => {
   const q = search.value.trim().toLowerCase()
   if (!q) return true
-  return [row.description, row.reference, String(row.net), formatCurrency(row.net), ...(row.accounts ?? [])].some(v => (v ?? '').toLowerCase().includes(q))
+  return [row.line_text, row.description, row.reference, String(row.net), formatCurrency(row.net), row.account, row.account_name].some(v => (v ?? '').toLowerCase().includes(q))
 }
 const groups = computed(() => (props.purchases.groups ?? [])
   .map(g => ({
@@ -126,7 +148,7 @@ const isAccountOpen = (g, a) => !!search.value.trim() || (g.accounts ?? []).leng
 const control = computed(() => props.purchases.control ?? {})
 const balanced = computed(() => num(control.value.difference) === 0)
 const lockText = row => t('purchase_locked_' + (row.lock ?? 'split'))
-const lockHref = row => (row.lock && row.acquisition_id === null ? `/projects/acquisitions?year=${props.year}` : `/accounting/journal-entries/${row.journal_entry_id}`)
+const lockHref = row => (row.lock === 'legacy' || (row.lock && row.acquisition_id === null) ? `/projects/acquisitions?year=${props.year}` : `/accounting/journal-entries/${row.journal_entry_id}`)
 </script>
 
 <template>
@@ -151,7 +173,7 @@ const lockHref = row => (row.lock && row.acquisition_id === null ? `/projects/ac
         <span class="font-medium">{{ t('purchase_to_clarify') }} ({{ toClarify.length }})</span>
         <template v-if="can.allocate && toClarify.length">
           <label class="flex items-center gap-2">
-            <input type="checkbox" class="h-4 w-4" :checked="toClarify.every(r => picked.includes(r.journal_entry_id))" @change="togglePicked(toClarify, $event.target.checked)" />
+            <input type="checkbox" class="h-4 w-4" :checked="toClarify.every(r => picked.includes(keyOf(r)))" @change="togglePicked(toClarify, $event.target.checked)" />
             {{ t('select_all') }}
           </label>
           <Button size="sm" variant="outline" :disabled="!pickedWithSuggestion.length || sending" @click="send(pickedWithSuggestion.map(r => ({ journal_entry_id: r.journal_entry_id, carrier: r.suggestion.carrier })))">
@@ -172,14 +194,46 @@ const lockHref = row => (row.lock && row.acquisition_id === null ? `/projects/ac
       </div>
       <p v-if="!open.length" class="py-2 text-xs text-[hsl(var(--muted-foreground))]">{{ t('purchase_all_done') }}</p>
       <div class="divide-y divide-[hsl(var(--border))]">
-        <div v-for="row in toClarify" :key="row.journal_entry_id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
-          <input v-if="can.allocate" v-model="picked" type="checkbox" :value="row.journal_entry_id" class="h-4 w-4" :aria-label="row.reference ?? row.description" />
+        <template v-for="receipt in receipts" :key="receipt.journal_entry_id">
+        <!-- A receipt with several open lines: one header for all of them -->
+        <div v-if="receipt.rows.length > 1" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
+          <button type="button" class="flex h-4 w-4 items-center justify-center" :aria-expanded="!!openReceipts[receipt.journal_entry_id]" :aria-label="t('purchase_positions', { count: receipt.rows.length })" @click="openReceipts[receipt.journal_entry_id] = !openReceipts[receipt.journal_entry_id]">
+            <component :is="openReceipts[receipt.journal_entry_id] ? ChevronDown : ChevronRight" class="h-4 w-4" />
+          </button>
+          <span class="w-20 shrink-0 tabular-nums text-[hsl(var(--muted-foreground))]">{{ formatDate(receipt.date) }}</span>
+          <span class="min-w-0 flex-1 basis-60">
+            <Link :href="`/accounting/journal-entries/${receipt.journal_entry_id}`" class="hover:underline">{{ receipt.description || receipt.reference }}</Link>
+            <span class="text-[hsl(var(--muted-foreground))]"> · {{ receipt.reference }} · </span>
+            <button type="button" class="font-medium hover:underline" @click="openReceipts[receipt.journal_entry_id] = !openReceipts[receipt.journal_entry_id]">{{ t('purchase_positions', { count: receipt.rows.length }) }}</button>
+            <a v-if="receipt.document_url" :href="receipt.document_url" target="_blank" rel="noopener" class="ml-1 inline-flex align-middle text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]" :aria-label="t('acquisition_receipt_link')"><ExternalLink class="h-3 w-3" /></a>
+          </span>
+          <span class="w-24 text-right tabular-nums">{{ formatCurrency(receipt.openNet) }}</span>
+          <span class="w-56 min-w-0 text-[hsl(var(--muted-foreground))]">{{ t('purchase_positions_hint') }}</span>
+          <span v-if="can.allocate" class="flex items-center gap-2">
+            <span class="w-9" />
+            <SearchableSelect
+              :id="`carrier_receipt_${receipt.journal_entry_id}`"
+              v-model="chosen[`${receipt.journal_entry_id}#`]"
+              :options="optionsFor({ has_assets: receipt.hasAssets, reversed: receipt.reversed })"
+              group-key="group"
+              :placeholder="t('purchase_choose_all')"
+              :disabled="sending"
+              force-searchable
+              class="w-56"
+              @update:model-value="chooseReceipt(receipt, $event)"
+            />
+          </span>
+        </div>
+        <template v-if="receipt.rows.length === 1 || openReceipts[receipt.journal_entry_id]">
+        <div v-for="row in receipt.rows" :key="keyOf(row)" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs" :class="receipt.rows.length > 1 ? 'pl-6' : ''">
+          <input v-if="can.allocate" v-model="picked" type="checkbox" :value="keyOf(row)" class="h-4 w-4" :aria-label="textOf(row)" />
           <span class="w-20 shrink-0 tabular-nums text-[hsl(var(--muted-foreground))]">{{ formatDate(row.date) }}</span>
           <span class="min-w-0 flex-1 basis-60">
-            <Link :href="`/accounting/journal-entries/${row.journal_entry_id}`" class="hover:underline">{{ row.description || row.reference }}</Link>
-            <span class="text-[hsl(var(--muted-foreground))]"> · {{ row.reference }} · {{ row.accounts.join(', ') }}</span>
+            <Link :href="`/accounting/journal-entries/${row.journal_entry_id}`" class="hover:underline">{{ textOf(row) }}</Link>
+            <span class="text-[hsl(var(--muted-foreground))]"> · {{ row.reference }} · {{ row.account }}</span>
             <span v-if="row.has_assets" class="ml-1 rounded bg-[hsl(var(--muted))] px-1">{{ t('purchase_equipment') }}</span>
-            <a v-if="row.document_url" :href="row.document_url" target="_blank" rel="noopener" class="ml-1 inline-flex align-middle text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]" :aria-label="t('acquisition_receipt_link')"><ExternalLink class="h-3 w-3" /></a>
+            <span v-if="row.lines > 1 && receipt.rows.length === 1" class="text-[hsl(var(--muted-foreground))]"> · {{ t('purchase_part_of', { amount: formatCurrency(row.receipt_net) }) }}</span>
+            <a v-if="row.document_url && receipt.rows.length === 1" :href="row.document_url" target="_blank" rel="noopener" class="ml-1 inline-flex align-middle text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]" :aria-label="t('acquisition_receipt_link')"><ExternalLink class="h-3 w-3" /></a>
           </span>
           <span class="w-24 text-right tabular-nums">{{ formatCurrency(row.net) }}</span>
           <span class="w-56 min-w-0">
@@ -192,8 +246,8 @@ const lockHref = row => (row.lock && row.acquisition_id === null ? `/projects/ac
           <span v-if="can.allocate" class="flex items-center gap-2">
             <Button size="sm" variant="outline" :disabled="!row.suggestion || sending" :aria-label="t('purchase_accept')" :title="t('purchase_accept')" @click="accept(row)"><Check class="h-4 w-4" /></Button>
             <SearchableSelect
-              :id="`carrier_${row.journal_entry_id}`"
-              v-model="chosen[row.journal_entry_id]"
+              :id="`carrier_${keyOf(row)}`"
+              v-model="chosen[keyOf(row)]"
               :options="optionsFor(row)"
               group-key="group"
               :placeholder="t('purchase_choose')"
@@ -204,6 +258,8 @@ const lockHref = row => (row.lock && row.acquisition_id === null ? `/projects/ac
             />
           </span>
         </div>
+        </template>
+        </template>
       </div>
     </div>
 
@@ -217,18 +273,18 @@ const lockHref = row => (row.lock && row.acquisition_id === null ? `/projects/ac
         <Button v-if="can.allocate" size="sm" variant="outline" :disabled="sending" @click="confirmingAll = true">{{ t('purchase_confirm_all') }}</Button>
       </div>
       <div v-if="showGeneral" class="mt-1 divide-y divide-[hsl(var(--border))]">
-        <div v-for="row in generalSuggested" :key="row.journal_entry_id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
+        <div v-for="row in generalSuggested" :key="keyOf(row)" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
           <span class="w-20 shrink-0 tabular-nums text-[hsl(var(--muted-foreground))]">{{ formatDate(row.date) }}</span>
           <span class="min-w-0 flex-1 basis-60">
-            <Link :href="`/accounting/journal-entries/${row.journal_entry_id}`" class="hover:underline">{{ row.description || row.reference }}</Link>
-            <span class="text-[hsl(var(--muted-foreground))]"> · {{ row.reference }} · {{ row.accounts.join(', ') }} · {{ sourceText(row.suggestion) }}</span>
+            <Link :href="`/accounting/journal-entries/${row.journal_entry_id}`" class="hover:underline">{{ textOf(row) }}</Link>
+            <span class="text-[hsl(var(--muted-foreground))]"> · {{ row.reference }} · {{ row.account }} · {{ sourceText(row.suggestion) }}</span>
           </span>
           <span class="w-24 text-right tabular-nums">{{ formatCurrency(row.net) }}</span>
           <span v-if="can.allocate" class="flex items-center gap-2">
             <Button size="sm" variant="outline" :disabled="sending" :aria-label="t('purchase_accept')" :title="t('purchase_accept')" @click="accept(row)"><Check class="h-4 w-4" /></Button>
             <SearchableSelect
-              :id="`carrier_${row.journal_entry_id}`"
-              v-model="chosen[row.journal_entry_id]"
+              :id="`carrier_${keyOf(row)}`"
+              v-model="chosen[keyOf(row)]"
               :options="optionsFor(row)"
               group-key="group"
               :placeholder="t('purchase_choose')"
@@ -272,23 +328,23 @@ const lockHref = row => (row.lock && row.acquisition_id === null ? `/projects/ac
               <span class="w-24 text-right tabular-nums">{{ formatCurrency(account.total) }}</span>
             </button>
             <div v-if="isAccountOpen(group, account)" class="divide-y divide-[hsl(var(--border))] border-t border-[hsl(var(--border))] px-3">
-              <div v-for="row in account.shown" :key="row.journal_entry_id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
+              <div v-for="row in account.shown" :key="keyOf(row)" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
                 <span class="w-20 shrink-0 tabular-nums text-[hsl(var(--muted-foreground))]">{{ formatDate(row.date) }}</span>
                 <span class="min-w-0 flex-1 basis-60">
-                  <Link :href="`/accounting/journal-entries/${row.journal_entry_id}`" class="hover:underline">{{ row.description || row.reference }}</Link>
-                  <span class="text-[hsl(var(--muted-foreground))]"> · {{ row.reference }} · {{ row.accounts.join(', ') }}</span>
+                  <Link :href="`/accounting/journal-entries/${row.journal_entry_id}`" class="hover:underline">{{ textOf(row) }}</Link>
+                  <span class="text-[hsl(var(--muted-foreground))]"> · {{ row.reference }}<template v-if="row.line_text && row.description"> · {{ row.description }}</template></span>
                   <span v-if="row.reversed" class="ml-1 rounded bg-[hsl(var(--destructive)/0.15)] px-1 text-[hsl(var(--destructive))]">{{ t('purchase_reversed') }}</span>
                 </span>
                 <span class="w-24 text-right tabular-nums">
                   {{ formatCurrency(row.part) }}
-                  <span v-if="row.partial" class="block text-[hsl(var(--muted-foreground))]">{{ t('purchase_part_of', { amount: formatCurrency(row.net) }) }}</span>
+                  <span v-if="row.partial" class="block text-[hsl(var(--muted-foreground))]">{{ t('purchase_part_of', { amount: formatCurrency(row.receipt_net) }) }}</span>
                 </span>
                 <span class="w-56">
                   <Link v-if="row.lock || (row.carrier === 'split' && row.acquisition_id === null)" :href="lockHref(row)" class="text-[hsl(var(--muted-foreground))] underline hover:no-underline">{{ lockText(row) }}</Link>
                   <SearchableSelect
                     v-else-if="can.allocate"
-                    :id="`move_${row.journal_entry_id}_${account.code}`"
-                    v-model="chosen[row.journal_entry_id]"
+                    :id="`move_${keyOf(row)}`"
+                    v-model="chosen[keyOf(row)]"
                     :options="optionsFor(row, true).filter(o => o.value !== row.carrier)"
                     group-key="group"
                     :placeholder="t('purchase_move')"

@@ -2,11 +2,6 @@
 
 namespace App\Domains\Api\Controllers;
 
-use Illuminate\Validation\ValidationException;
-use Illuminate\Support\Collection;
-use App\Support\Money;
-use App\Domains\Projects\Models\AcquisitionSkip;
-use App\Domains\Accounting\Models\TransactionLine;
 use App\Domains\Accounting\Actions\AmendJournalEntryTextAction;
 use App\Domains\Accounting\Actions\AmendPostedJournalEntryAction;
 use App\Domains\Accounting\Actions\DeletePostedJournalEntryAction;
@@ -35,16 +30,20 @@ use App\Domains\Api\Services\JournalEntryApiMapper;
 use App\Domains\Api\Support\ApiIdempotencyReservation;
 use App\Domains\Organizations\Services\CurrentOrganization;
 use App\Domains\Projects\Enums\AcquisitionStatus;
+use App\Domains\Projects\Models\AcquisitionSkip;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Services\AcquisitionReceiptCheckService;
 use App\Domains\Projects\Services\AcquisitionService;
 use App\Domains\Projects\Support\ProjectsModule;
 use App\Http\Controllers\Controller;
+use App\Support\Money;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * JSON API access to the general journal.
@@ -234,7 +233,7 @@ class JournalEntryApiController extends Controller
                 }
                 // A purchase says whether it is an acquisition (2026-11-03),
                 // an article may stand for one line of it (spec 015).
-                $booked = TransactionLine::query()
+                $booked = DB::table('transaction_lines')
                     ->join('accounts', 'accounts.id', '=', 'transaction_lines.account_id')
                     ->where('transaction_lines.journal_entry_id', $entry->id)
                     ->orderBy('transaction_lines.id')
@@ -244,7 +243,7 @@ class JournalEntryApiController extends Controller
                 foreach ($validated['acquisitions'] ?? [] as $index => $article) {
                     $line = isset($article['line']) ? $this->purchaseLine($booked, (int) $article['line'], count($validated['lines']), $check, $index) : null;
                     $saved = $acquisitions->save(null, $currentOrganization->id(), [
-                        ...collect($article)->except('line')->all(),
+                        ...array_diff_key($article, ['line' => true]),
                         'purchased_on' => $entry->date->toDateString(),
                         'status' => AcquisitionStatus::Delivered->value,
                         'journal_entry_id' => $entry->id,
@@ -261,9 +260,9 @@ class JournalEntryApiController extends Controller
                     $check->skip($currentOrganization->id(), [$entry->id]);
                 } elseif ($validated['no_acquisition'] ?? false) {
                     $allocated = DB::table('line_allocations')->whereIn('transaction_line_id', $booked->pluck('id'))->pluck('transaction_line_id')->map(fn ($id) => (int) $id)->flip();
-                    $booked->filter(fn (TransactionLine $l) => Money::isPositive((string) $l->debit) && $check->isCost((string) $l->code)
+                    $booked->filter(fn (\stdClass $l) => Money::isPositive((string) $l->debit) && $check->isCost((string) $l->code)
                         && ! isset($allocated[(int) $l->id]) && ! isset($withArticle[(int) $l->id]))
-                        ->each(fn (TransactionLine $l) => AcquisitionSkip::withoutGlobalScopes()->firstOrCreate([
+                        ->each(fn (\stdClass $l) => AcquisitionSkip::withoutGlobalScopes()->firstOrCreate([
                             'organization_id' => $currentOrganization->id(), 'journal_entry_id' => $entry->id, 'transaction_line_id' => (int) $l->id,
                         ]));
                 }
@@ -295,11 +294,11 @@ class JournalEntryApiController extends Controller
      * purchase line (debit on an asset or cost account) not allocated to a
      * person, else the booking is refused.
      *
-     * @param  Collection<int, TransactionLine>  $booked
+     * @param  Collection<int, \stdClass>  $booked
      *
      * @throws ValidationException
      */
-    private function purchaseLine(Collection $booked, int $index, int $requested, AcquisitionReceiptCheckService $check, int $article): TransactionLine
+    private function purchaseLine(Collection $booked, int $index, int $requested, AcquisitionReceiptCheckService $check, int $article): \stdClass
     {
         $line = $booked->count() === $requested ? $booked->get($index) : null;
         $usable = $line !== null
