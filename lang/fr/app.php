@@ -3410,6 +3410,8 @@ return [
     'acquisition_line' => 'Ligne',
     'purchase_positions' => ':count positions',
     'purchase_positions_hint' => 'ouvrir pour attribuer une à une',
+    'purchase_accept_receipt' => 'Reprendre les propositions de toutes les positions',
+    'purchase_suggestion_all' => 'Proposé pour toutes les positions',
     'purchase_choose_all' => 'Attribuer toutes les positions …',
     'purchase_locked_legacy' => 'article pour toute la pièce : l\'attacher à une ligne dans les acquisitions',
     'purchase_carrier_locked_split' => ':entry est réparti: veuillez le modifier sur l’écriture.',

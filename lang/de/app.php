@@ -3402,6 +3402,8 @@ return [
     'acquisition_line' => 'Zeile',
     'purchase_positions' => ':count Positionen',
     'purchase_positions_hint' => 'aufklappen, um einzeln zuzuweisen',
+    'purchase_accept_receipt' => 'Vorschläge aller Positionen übernehmen',
+    'purchase_suggestion_all' => 'Vorschlag für alle Positionen',
     'purchase_choose_all' => 'Alle Positionen zuweisen …',
     'purchase_locked_legacy' => 'Artikel für den ganzen Beleg: in den Anschaffungen an eine Zeile hängen',
     'purchase_carrier_locked_split' => ':entry ist aufgeteilt: bitte auf der Buchung ändern.',

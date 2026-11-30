@@ -3465,6 +3465,8 @@ return [
     'acquisition_line' => 'Line',
     'purchase_positions' => ':count positions',
     'purchase_positions_hint' => 'open to assign them one by one',
+    'purchase_accept_receipt' => 'Take the suggestions of all positions',
+    'purchase_suggestion_all' => 'Suggested for all positions',
     'purchase_choose_all' => 'Assign all positions …',
     'purchase_locked_legacy' => 'article for the whole receipt: hang it on a line in the acquisitions',
     'purchase_carrier_locked_split' => ':entry is split: please change it on the journal entry.',

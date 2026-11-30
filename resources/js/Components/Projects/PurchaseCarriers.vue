@@ -67,6 +67,8 @@ function send(items, after = () => {}) {
   })
 }
 const accept = row => send([item(row, row.suggestion.carrier)])
+// Each line of a receipt takes its own suggestion.
+const acceptReceipt = receipt => send(receipt.suggested.map(r => item(r, r.suggestion.carrier)))
 const choose = (row, value) => value && send([item(row, value)])
 // A whole receipt: the lines its header shows, each by its line (a line
 // suggested as general sits in the section below and stays there).
@@ -113,7 +115,12 @@ const receipts = computed(() => {
     if (!byEntry.has(row.journal_entry_id)) byEntry.set(row.journal_entry_id, { ...row, rows: [] })
     byEntry.get(row.journal_entry_id).rows.push(row)
   })
-  return [...byEntry.values()].map(r => ({ ...r, hasAssets: r.rows.some(x => x.has_assets), openNet: r.rows.reduce((s, x) => s + num(x.net), 0) }))
+  return [...byEntry.values()].map(r => {
+    const suggested = r.rows.filter(x => x.suggestion)
+    // One suggestion for every line: the header shows it.
+    const common = suggested.length === r.rows.length && new Set(suggested.map(x => x.suggestion.carrier)).size === 1 ? suggested[0].suggestion : null
+    return { ...r, hasAssets: r.rows.some(x => x.has_assets), openNet: r.rows.reduce((s, x) => s + num(x.net), 0), suggested, common }
+  })
 })
 const openReceipts = ref({})
 // A line is known by its own text, else its receipt's.
@@ -212,9 +219,15 @@ const lockHref = row => (row.lock === 'legacy' || (row.lock && row.acquisition_i
             <a v-if="receipt.document_url" :href="receipt.document_url" target="_blank" rel="noopener" class="ml-1 inline-flex align-middle text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]" :aria-label="t('acquisition_receipt_link')"><ExternalLink class="h-3 w-3" /></a>
           </span>
           <span class="w-24 text-right tabular-nums">{{ formatCurrency(receipt.openNet) }}</span>
-          <span class="w-56 min-w-0 text-[hsl(var(--muted-foreground))]">{{ t('purchase_positions_hint') }}</span>
+          <span class="w-56 min-w-0">
+            <template v-if="receipt.common">
+              <span class="font-medium">{{ receipt.common.label }}</span>
+              <span class="block truncate text-[hsl(var(--muted-foreground))]">{{ t('purchase_suggestion_all') }}</span>
+            </template>
+            <span v-else class="text-[hsl(var(--muted-foreground))]">{{ t('purchase_positions_hint') }}</span>
+          </span>
           <span v-if="can.allocate" class="flex items-center gap-2">
-            <span class="w-9" />
+            <Button size="sm" variant="outline" :disabled="!receipt.suggested.length || sending" :aria-label="t('purchase_accept_receipt')" :title="t('purchase_accept_receipt')" @click="acceptReceipt(receipt)"><Check class="h-4 w-4" /></Button>
             <SearchableSelect
               :id="`carrier_receipt_${receipt.journal_entry_id}`"
               v-model="chosen[`${receipt.journal_entry_id}#`]"

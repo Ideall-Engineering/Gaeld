@@ -3406,6 +3406,8 @@ return [
     'acquisition_line' => 'Riga',
     'purchase_positions' => ':count posizioni',
     'purchase_positions_hint' => 'apri per assegnarle una per una',
+    'purchase_accept_receipt' => 'Accetta le proposte di tutte le posizioni',
+    'purchase_suggestion_all' => 'Proposto per tutte le posizioni',
     'purchase_choose_all' => 'Assegna tutte le posizioni …',
     'purchase_locked_legacy' => 'articolo per l\'intera ricevuta: collegalo a una riga negli acquisti',
     'purchase_carrier_locked_split' => ':entry è suddiviso: modificarlo sulla registrazione.',
