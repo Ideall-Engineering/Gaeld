@@ -19,16 +19,17 @@ use Illuminate\Database\Eloquent\Model;
  * @property bool $is_general
  * @property string $reason
  * @property string|null $author
+ * @property int|null $transaction_line_id one purchase line, or null for the whole receipt
  */
 class PurchaseSuggestion extends Model
 {
     use Auditable, BelongsToOrganization;
 
-    protected $fillable = ['organization_id', 'journal_entry_id', 'cost_center_id', 'employee_id', 'is_general', 'reason', 'author'];
+    protected $fillable = ['organization_id', 'journal_entry_id', 'transaction_line_id', 'cost_center_id', 'employee_id', 'is_general', 'reason', 'author'];
 
     protected function casts(): array
     {
-        return ['is_general' => 'boolean', 'cost_center_id' => 'integer'];
+        return ['is_general' => 'boolean', 'cost_center_id' => 'integer', 'transaction_line_id' => 'integer'];
     }
 
     public function carrier(): Carrier
