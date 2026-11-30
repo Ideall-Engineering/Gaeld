@@ -18,6 +18,11 @@ use Illuminate\Support\Facades\DB;
  * receipt is an acquisition charged to people (it is charged there). The
  * internal job "General" (ALLG) only marks a line as a general cost: it
  * stays in the block, unless a person is named with it.
+ *
+ * An acquisition that hangs on one purchase line (spec 015) relieves only
+ * that line. One without a line stands for the receipt as a whole, as
+ * before: it comes off the block lines in order, after what the receipt
+ * puts on fixed assets.
  */
 class GeneralCostsService
 {
@@ -82,16 +87,24 @@ class GeneralCostsService
             ->get(['transaction_line_id', 'cost_center_id', 'employee_id', 'share'])
             ->groupBy('transaction_line_id');
 
-        // Acquisitions charged to people, per receipt; less what the receipt
-        // puts on fixed assets, the rest comes off its block lines.
+        // Acquisitions charged to people: those on one line by line, the
+        // others per receipt; less what the receipt puts on fixed assets
+        // (lines without an acquisition of their own), the rest of a
+        // receipt's comes off its block lines.
         $entryIds = $lines->pluck('journal_entry_id')->unique()->values();
         $acquired = [];
+        $onLine = [];
         Acquisition::withoutGlobalScopes()
             ->where('organization_id', $organizationId)
             ->whereIn('journal_entry_id', $entryIds)
             ->whereHas('people')
-            ->get(['journal_entry_id', 'net_amount'])
-            ->each(function (Acquisition $a) use (&$acquired): void {
+            ->get(['journal_entry_id', 'transaction_line_id', 'net_amount'])
+            ->each(function (Acquisition $a) use (&$acquired, &$onLine): void {
+                if ($a->transaction_line_id !== null) {
+                    $onLine[$a->transaction_line_id] = Money::add($onLine[$a->transaction_line_id] ?? '0.00', (string) $a->net_amount);
+
+                    return;
+                }
                 $acquired[$a->journal_entry_id] = Money::add($acquired[$a->journal_entry_id] ?? '0.00', (string) $a->net_amount);
             });
         // What each entry puts on fixed assets (debits only: a write-off in
@@ -105,9 +118,9 @@ class GeneralCostsService
                     $q->orWhere('accounts.code', 'like', $prefix.'%');
                 }
             })
-            ->get(['transaction_lines.journal_entry_id', 'transaction_lines.debit', 'transaction_lines.credit'])
-            ->each(function ($l) use (&$toAssets): void {
-                $toAssets[$l->journal_entry_id] = Money::add($toAssets[$l->journal_entry_id] ?? '0.00', (string) $l->debit);
+            ->get(['transaction_lines.id', 'transaction_lines.journal_entry_id', 'transaction_lines.debit', 'transaction_lines.credit'])
+            ->each(function ($l) use (&$toAssets, $onLine): void {
+                $toAssets[$l->journal_entry_id] = Money::add($toAssets[$l->journal_entry_id] ?? '0.00', isset($onLine[(int) $l->id]) ? '0.00' : (string) $l->debit);
             });
         foreach ($acquired as $entryId => $net) {
             $acquired[$entryId] = Money::subtract($net, $toAssets[$entryId] ?? '0.00');
@@ -122,7 +135,7 @@ class GeneralCostsService
                 : Money::subtract((string) $line->credit, (string) $line->debit);
             $own = $allocations->get($line->id, collect())->values();
             $parts = LineAllocationService::splitAmount($amount, $own->map(fn ($a) => (string) $a->share)->all());
-            $onAcquisition = isset($acquired[$line->journal_entry_id]);
+            $onAcquisition = isset($acquired[$line->journal_entry_id]) || isset($onLine[(int) $line->id]);
 
             $atJobs = '0.00';
             $atPeople = [];
@@ -161,10 +174,15 @@ class GeneralCostsService
                 $left = '0.00';
             }
             $atAcquisitions = '0.00';
-            if ($onAcquisition && Money::isPositive($acquired[$line->journal_entry_id]) && Money::isPositive($left)) {
-                $atAcquisitions = Money::compare($acquired[$line->journal_entry_id], $left) < 0 ? $acquired[$line->journal_entry_id] : $left;
-                $acquired[$line->journal_entry_id] = Money::subtract($acquired[$line->journal_entry_id], $atAcquisitions);
+            if (isset($onLine[(int) $line->id]) && Money::isPositive($left)) {
+                $atAcquisitions = Money::compare($onLine[(int) $line->id], $left) < 0 ? $onLine[(int) $line->id] : $left;
                 $left = Money::subtract($left, $atAcquisitions);
+            }
+            if (isset($acquired[$line->journal_entry_id]) && Money::isPositive($acquired[$line->journal_entry_id]) && Money::isPositive($left)) {
+                $taken = Money::compare($acquired[$line->journal_entry_id], $left) < 0 ? $acquired[$line->journal_entry_id] : $left;
+                $acquired[$line->journal_entry_id] = Money::subtract($acquired[$line->journal_entry_id], $taken);
+                $atAcquisitions = Money::add($atAcquisitions, $taken);
+                $left = Money::subtract($left, $taken);
             }
 
             $result['lines'][(int) $line->id] = [
