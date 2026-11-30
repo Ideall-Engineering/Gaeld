@@ -38,9 +38,15 @@ class PurchaseCarrierService
     ) {}
 
     /**
-     * The purchases of a period with their carrier: posted, not reversed,
-     * paid or owed from a money account, with a debit on an asset (15 to
-     * 17) or a cost account (4, 6).
+     * The purchase lines of a period with their carrier (spec 015): every
+     * debit on an asset (15 to 17) or a cost account (4, 6) of a receipt that
+     * is posted, not reversed, and paid or owed from a money account. A
+     * receipt with one purchase line is one row, as before.
+     *
+     * Carrier of a line, first that applies: articles without a line stand
+     * for the whole receipt (with several purchase lines the lines are then
+     * locked as "legacy"); articles on the line; the allocations of a cost
+     * line; a "confirmed general" for the line or the whole receipt.
      *
      * @param  list<string>|null  $entryIds  only these entries, whatever their date
      * @return list<array<string, mixed>>
@@ -67,7 +73,7 @@ class PurchaseCarrierService
         foreach ($entries as $entry) {
             $entryLines = $lines[$entry->id] ?? collect();
             $purchaseLines = $entryLines->filter(fn (\stdClass $l) => Money::isPositive((string) $l->debit)
-                && ($this->receipts->isAsset($l->code) || $this->receipts->isCost($l->code)));
+                && ($this->receipts->isAsset($l->code) || $this->receipts->isCost($l->code)))->sortBy('id')->values();
             $paid = $entryLines->contains(fn (\stdClass $l) => Money::isPositive((string) $l->credit) && $this->receipts->isMoney($l->code));
             if ($paid && $purchaseLines->isNotEmpty()) {
                 $bought[$entry->id] = [$entry, $entryLines, $purchaseLines];
@@ -91,61 +97,96 @@ class PurchaseCarrierService
             ->orderBy('id')
             ->get()
             ->groupBy('journal_entry_id');
-        $skipped = DB::table('acquisition_skips')->whereIn('journal_entry_id', $ids)->pluck('journal_entry_id')->flip();
+        $skips = DB::table('acquisition_skips')->whereIn('journal_entry_id', $ids)->get(['journal_entry_id', 'transaction_line_id']);
+        $skippedReceipts = $skips->whereNull('transaction_line_id')->pluck('journal_entry_id')->flip();
+        $skippedLines = $skips->whereNotNull('transaction_line_id')->pluck('transaction_line_id')->map(fn ($id) => (int) $id)->flip();
         $general = Project::withoutGlobalScopes()
             ->where('organization_id', $organizationId)
             ->where('code', AllocationCoverageService::GENERAL_CODE)
             ->value('id');
         $owners = $this->owners($organizationId);
 
+        $general = $general !== null ? (int) $general : null;
         $rows = [];
         foreach ($bought as $entryId => [$entry, $entryLines, $purchaseLines]) {
-            $costLines = $purchaseLines->filter(fn (\stdClass $l) => $this->receipts->isCost($l->code));
-            $hasAssets = $purchaseLines->contains(fn (\stdClass $l) => $this->receipts->isAsset($l->code));
             $articles = $acquisitions->get($entryId, collect());
+            $whole = $articles->whereNull('transaction_line_id')->values();
+            $onLine = $articles->whereNotNull('transaction_line_id')->groupBy('transaction_line_id');
             $net = $purchaseLines->reduce(fn (string $sum, \stdClass $l) => Money::add($sum, (string) $l->debit), '0.00');
             $vat = $entryLines->filter(fn (\stdClass $l) => $l->code === AccountCode::VAT_INPUT)
                 ->reduce(fn (string $sum, \stdClass $l) => Money::add($sum, Money::subtract((string) $l->debit, (string) $l->credit)), '0.00');
+            $gross = $entryLines->filter(fn (\stdClass $l) => $this->receipts->isMoney($l->code))
+                ->reduce(fn (string $sum, \stdClass $l) => Money::add($sum, (string) $l->credit), '0.00');
+            $count = $purchaseLines->count();
+            $atJob = fn (Collection $lines) => $lines->contains(fn (\stdClass $l) => $this->receipts->isCost($l->code)
+                && $allocations->get($l->id, collect())->contains(fn (\stdClass $a) => $a->cost_center_id !== null && (int) $a->cost_center_id !== $general));
 
-            $lock = null;
-            if ($articles->isNotEmpty()) {
-                $lock = $articles->contains(fn (Acquisition $a) => $a->status === AcquisitionStatus::Returned)
-                    ? 'returned'
-                    : ($articles->count() > 1 ? 'articles' : null);
-                // Older data can also have the receipt at a job: counted twice.
-                $atJob = $costLines->contains(fn (\stdClass $l) => $allocations->get($l->id, collect())
-                    ->contains(fn (\stdClass $a) => $a->cost_center_id !== null && (int) $a->cost_center_id !== (int) $general));
-                $carrier = $atJob ? Carrier::split() : $this->carrierOfArticles($articles, $owners);
-            } elseif (! $hasAssets) {
-                $carrier = $this->carrierOfLines($costLines, $allocations, $general !== null ? (int) $general : null)
-                    ?? (isset($skipped[$entryId]) ? Carrier::general() : Carrier::open());
-            } else {
-                $carrier = Carrier::open();
+            // Articles without a line stand for the whole receipt, as before
+            // spec 015. Older data can also have the receipt at a job: split.
+            $wholeCarrier = null;
+            $wholeLock = null;
+            if ($whole->isNotEmpty()) {
+                $returned = $whole->contains(fn (Acquisition $a) => $a->status === AcquisitionStatus::Returned);
+                $wholeLock = $returned ? 'returned' : ($count > 1 ? 'legacy' : ($whole->count() > 1 ? 'articles' : null));
+                $wholeCarrier = $atJob($purchaseLines) ? Carrier::split() : $this->carrierOfArticles($whole, $owners);
             }
 
-            $rows[] = [
-                'journal_entry_id' => $entryId,
-                'date' => substr((string) $entry->date, 0, 10),
-                'reference' => $entry->reference,
-                'description' => $entry->description,
-                'document_url' => $entry->document_url,
-                'accounts' => $purchaseLines->pluck('code')->unique()->values()->all(),
-                'parts' => $purchaseLines->groupBy('code')->sortKeys()->map(fn (Collection $onAccount, string $code) => [
-                    'code' => $code,
-                    'name' => (string) $onAccount->first()->name,
-                    'net' => $onAccount->reduce(fn (string $sum, \stdClass $l) => Money::add($sum, (string) $l->debit), '0.00'),
-                ])->values()->all(),
-                'cost_lines' => $costLines->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
-                'has_assets' => $hasAssets,
-                'net' => $net,
-                'gross' => $entryLines->filter(fn (\stdClass $l) => $this->receipts->isMoney($l->code))
-                    ->reduce(fn (string $sum, \stdClass $l) => Money::add($sum, (string) $l->credit), '0.00'),
-                'vat_rate' => AcquisitionReceiptCheckService::rateOf($vat, $net),
-                'carrier' => $carrier->value(),
-                'lock' => $lock,
-                'acquisition_id' => $articles->count() === 1 ? (int) $articles->first()->id : null,
-                'reversed' => isset($reversed[$entryId]),
-            ];
+            $grossLeft = $gross;
+            foreach ($purchaseLines as $index => $line) {
+                $isCost = $this->receipts->isCost($line->code);
+                $ownArticles = $onLine->get($line->id, collect());
+                $acquisitionId = null;
+                $lock = null;
+                if ($wholeCarrier !== null) {
+                    $carrier = $wholeCarrier;
+                    $lock = $wholeLock;
+                    $acquisitionId = $whole->count() === 1 ? (int) $whole->first()->id : null;
+                } elseif ($ownArticles->isNotEmpty()) {
+                    $lock = $ownArticles->contains(fn (Acquisition $a) => $a->status === AcquisitionStatus::Returned)
+                        ? 'returned'
+                        : ($ownArticles->count() > 1 ? 'articles' : null);
+                    $carrier = $atJob(collect([$line])) ? Carrier::split() : $this->carrierOfArticles($ownArticles, $owners);
+                    $acquisitionId = $ownArticles->count() === 1 ? (int) $ownArticles->first()->id : null;
+                } elseif ($isCost) {
+                    $carrier = $this->carrierOfLines(collect([$line]), $allocations, $general)
+                        ?? (isset($skippedLines[(int) $line->id]) || isset($skippedReceipts[$entryId]) ? Carrier::general() : Carrier::open());
+                } else {
+                    $carrier = Carrier::open();
+                }
+
+                // The receipt's gross spread over its lines by their net;
+                // the last line takes the rounding.
+                $lineGross = $index === $count - 1
+                    ? $grossLeft
+                    : Money::round(bcdiv(bcmul(Money::of((string) $line->debit), Money::of($gross), 8), Money::of($net), 8));
+                $grossLeft = Money::subtract($grossLeft, $lineGross);
+                $text = trim((string) ($line->description ?? ''));
+
+                $rows[] = [
+                    'journal_entry_id' => $entryId,
+                    'transaction_line_id' => (int) $line->id,
+                    'line_text' => $text !== '' ? $text : null,
+                    'date' => substr((string) $entry->date, 0, 10),
+                    'reference' => $entry->reference,
+                    'description' => $entry->description,
+                    'document_url' => $entry->document_url,
+                    'account' => (string) $line->code,
+                    'account_name' => (string) $line->name,
+                    'accounts' => [(string) $line->code],
+                    'cost_lines' => $isCost ? [(int) $line->id] : [],
+                    'has_assets' => ! $isCost,
+                    'net' => Money::of((string) $line->debit),
+                    'line_gross' => $lineGross,
+                    'receipt_net' => $net,
+                    'gross' => $gross,
+                    'lines' => $count,
+                    'vat_rate' => AcquisitionReceiptCheckService::rateOf($vat, $net),
+                    'carrier' => $carrier->value(),
+                    'lock' => $lock,
+                    'acquisition_id' => $acquisitionId,
+                    'reversed' => isset($reversed[$entryId]),
+                ];
+            }
         }
 
         return $rows;
@@ -176,7 +217,7 @@ class PurchaseCarrierService
         ])->sortBy('sort')->map(fn (array $g) => collect($g)->except('sort')->all())->values()->all();
 
         /** @var list<string> $ids */
-        $ids = array_values(array_map('strval', $rows->pluck('journal_entry_id')->all()));
+        $ids = array_values(array_map('strval', $rows->pluck('journal_entry_id')->unique()->all()));
         $control = ['total' => $this->purchaseTotal($ids)];
         foreach ([Carrier::JOB, Carrier::PERSON, Carrier::GENERAL, Carrier::OPEN, Carrier::SPLIT] as $type) {
             $control[$type] = $rows->filter(fn (array $r) => Carrier::parse($r['carrier'])?->type === $type)
@@ -193,9 +234,8 @@ class PurchaseCarrierService
     }
 
     /**
-     * The purchases of one carrier by account, in account order. A receipt on
-     * several accounts is listed on each with its part there, so the accounts
-     * add up to the carrier.
+     * The purchase lines of one carrier by account, in account order. A line
+     * of a receipt with several purchase lines is marked as a part of it.
      *
      * @param  Collection<array-key, array<string, mixed>>  $rows
      * @return list<array{code: string, name: string, count: int, total: string, rows: list<array<string, mixed>>}>
@@ -204,14 +244,11 @@ class PurchaseCarrierService
     {
         $accounts = [];
         foreach ($rows as $row) {
-            /** @var list<array{code: string, name: string, net: string}> $parts */
-            $parts = $row['parts'];
-            foreach ($parts as $part) {
-                $accounts[$part['code']] ??= ['code' => $part['code'], 'name' => $part['name'], 'count' => 0, 'total' => '0.00', 'rows' => []];
-                $accounts[$part['code']]['count']++;
-                $accounts[$part['code']]['total'] = Money::add($accounts[$part['code']]['total'], $part['net']);
-                $accounts[$part['code']]['rows'][] = [...$row, 'part' => $part['net'], 'partial' => count($parts) > 1];
-            }
+            $code = (string) $row['account'];
+            $accounts[$code] ??= ['code' => $code, 'name' => (string) $row['account_name'], 'count' => 0, 'total' => '0.00', 'rows' => []];
+            $accounts[$code]['count']++;
+            $accounts[$code]['total'] = Money::add($accounts[$code]['total'], (string) $row['net']);
+            $accounts[$code]['rows'][] = [...$row, 'part' => $row['net'], 'partial' => $row['lines'] > 1];
         }
         ksort($accounts, SORT_STRING);
 

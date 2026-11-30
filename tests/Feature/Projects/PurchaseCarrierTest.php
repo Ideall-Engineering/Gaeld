@@ -157,9 +157,13 @@ class PurchaseCarrierTest extends TestCase
         AcquisitionSkip::create(['organization_id' => $this->organization->id, 'journal_entry_id' => $general->id]);
         $asset = $this->purchase('ASSET', 'Printer', $this->inventory, '1200.00', '97.20');
         $this->acquire($asset->id, [$this->anna, $this->ben], '1200.00');
+        // One line shared by two jobs: split, changed on the entry (spec 015:
+        // two lines at two jobs are two rows, each at its job).
         $this->book('SPLIT', 'Material for two jobs', [
-            new JournalLineData(accountId: (string) $this->software->id, debit: '30.00', credit: '0', allocations: [new LineAllocationData(projectId: $job->id, employeeId: null)]),
-            new JournalLineData(accountId: (string) $this->software->id, debit: '50.00', credit: '0', allocations: [new LineAllocationData(projectId: $other->id, employeeId: null)]),
+            new JournalLineData(accountId: (string) $this->software->id, debit: '80.00', credit: '0', allocations: [
+                new LineAllocationData(projectId: $job->id, employeeId: null, share: '37.5'),
+                new LineAllocationData(projectId: $other->id, employeeId: null, share: '62.5'),
+            ]),
             $this->line($this->bank, '0', '80.00'),
         ]);
 
