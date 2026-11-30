@@ -68,8 +68,12 @@ function send(items, after = () => {}) {
 }
 const accept = row => send([item(row, row.suggestion.carrier)])
 const choose = (row, value) => value && send([item(row, value)])
-// A whole receipt: every open line of it.
-const chooseReceipt = (receipt, value) => value && send([{ journal_entry_id: receipt.journal_entry_id, line_id: null, carrier: value }])
+// A whole receipt: the lines its header shows, each by its line (a line
+// suggested as general sits in the section below and stays there).
+const chooseReceipt = (receipt, value) => value && send(
+  receipt.rows.filter(r => !(value.startsWith('job:') && r.has_assets)).map(r => item(r, value)),
+  () => { delete chosen.value[`${receipt.journal_entry_id}#`] },
+)
 
 // Several at once.
 const picked = ref([])
@@ -176,7 +180,7 @@ const lockHref = row => (row.lock === 'legacy' || (row.lock && row.acquisition_i
             <input type="checkbox" class="h-4 w-4" :checked="toClarify.every(r => picked.includes(keyOf(r)))" @change="togglePicked(toClarify, $event.target.checked)" />
             {{ t('select_all') }}
           </label>
-          <Button size="sm" variant="outline" :disabled="!pickedWithSuggestion.length || sending" @click="send(pickedWithSuggestion.map(r => ({ journal_entry_id: r.journal_entry_id, carrier: r.suggestion.carrier })))">
+          <Button size="sm" variant="outline" :disabled="!pickedWithSuggestion.length || sending" @click="send(pickedWithSuggestion.map(r => item(r, r.suggestion.carrier)))">
             {{ t('purchase_accept_picked', { count: pickedWithSuggestion.length }) }}
           </Button>
           <SearchableSelect

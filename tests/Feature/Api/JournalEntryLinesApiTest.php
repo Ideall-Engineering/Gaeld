@@ -4,6 +4,7 @@ namespace Tests\Feature\Api;
 
 use App\Domains\Accounting\DTOs\JournalLineData;
 use App\Domains\Accounting\Enums\AccountType;
+use App\Domains\Accounting\Enums\PostedEntryEditMode;
 use App\Domains\Accounting\Models\Account;
 use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Accounting\Models\TransactionLine;
@@ -12,6 +13,7 @@ use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Services\PurchaseCarrierService;
+use App\Domains\Projects\Support\Carrier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -89,6 +91,43 @@ class JournalEntryLinesApiTest extends TestCase
 
         $this->assertSame(0, JournalEntry::query()->where('reference', 'COLL')->count());
         $this->assertSame(0, Acquisition::query()->count());
+    }
+
+    public function test_two_articles_on_one_line_or_mixed_with_whole_ones_are_refused(): void
+    {
+        $this->postEntry($this->collective(['acquisitions' => [$this->device(['line' => 0]), $this->device(['line' => 0])]]))
+            ->assertStatus(422)->assertJsonValidationErrors('acquisitions.1.line');
+        $this->postEntry($this->collective(['acquisitions' => [$this->device(['line' => 0]), $this->device(['item' => 'Whole', 'unit_price' => '80.00', 'net_amount' => '80.00', 'vat_rate' => null])]]))
+            ->assertStatus(422)->assertJsonValidationErrors('acquisitions.1.line');
+
+        $this->assertSame(0, JournalEntry::query()->where('reference', 'COLL')->count());
+    }
+
+    public function test_a_refused_amendment_releases_its_idempotency_key(): void
+    {
+        $this->organization->update(['posted_entry_edit_mode' => PostedEntryEditMode::Flexible]);
+        $lines = fn () => [
+            new JournalLineData(accountId: (string) $this->material->id, debit: '40.00', credit: '0', description: 'Part'),
+            new JournalLineData(accountId: (string) $this->material->id, debit: '40.00', credit: '0', description: 'Part'),
+            $this->line($this->bank, '0', '80.00'),
+        ];
+        $entry = $this->book('TWIN', 'Two parts', $lines());
+        foreach ($this->linesOf($entry->id) as $index => $line) {
+            if ($index < 2) {
+                app(PurchaseCarrierService::class)->assign($this->organization->id, [['journal_entry_id' => $entry->id, 'line_id' => $line->id, 'carrier' => Carrier::person($this->anna->id)]]);
+            }
+        }
+        $amend = fn () => $this->withToken($this->token)->withHeaders(['If-Match' => '"1"', 'Idempotency-Key' => 'twin-1'])->patchJson("/api/v1/journal-entries/{$entry->id}", [
+            'date' => '2026-10-01', 'reference' => 'TWIN', 'description' => 'Two parts, corrected', 'reason' => 'Text',
+            'lines' => [
+                ['account_code' => '4010', 'debit' => '40.00', 'credit' => '0.00', 'description' => 'Part'],
+                ['account_code' => '4010', 'debit' => '40.00', 'credit' => '0.00', 'description' => 'Part'],
+                ['account_code' => '1020', 'debit' => '0.00', 'credit' => '80.00'],
+            ],
+        ]);
+
+        $amend()->assertStatus(422)->assertJsonValidationErrors('lines');
+        $amend()->assertStatus(422)->assertJsonValidationErrors('lines');
     }
 
     public function test_line_is_refused_in_the_short_form(): void

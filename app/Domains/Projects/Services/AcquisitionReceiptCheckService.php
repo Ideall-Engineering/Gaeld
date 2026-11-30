@@ -177,7 +177,8 @@ class AcquisitionReceiptCheckService
     {
         $ids = DB::table('journal_entries')->where('organization_id', $organizationId)->whereIn('id', $entryIds)->pluck('id');
         foreach ($ids as $id) {
-            AcquisitionSkip::withoutGlobalScopes()->firstOrCreate(['organization_id' => $organizationId, 'journal_entry_id' => $id]);
+            // The whole receipt (spec 015: a skip of one line is another row).
+            AcquisitionSkip::withoutGlobalScopes()->firstOrCreate(['organization_id' => $organizationId, 'journal_entry_id' => $id, 'transaction_line_id' => null]);
         }
     }
 

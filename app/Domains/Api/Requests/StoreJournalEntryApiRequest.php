@@ -141,7 +141,7 @@ class StoreJournalEntryApiRequest extends FormRequest
         return [
             'no_acquisition' => ['sometimes', 'boolean'],
             'acquisitions' => ['sometimes', 'array', 'min:1', 'max:50'],
-            'acquisitions.*.line' => $shorthand ? ['prohibited'] : ['sometimes', 'integer', 'min:0', 'max:99'],
+            'acquisitions.*.line' => $shorthand ? ['prohibited'] : ['sometimes', 'integer', 'min:0', 'max:99', 'distinct'],
             'acquisitions.*.item' => ['required', 'string', 'max:255'],
             'acquisitions.*.category' => ['nullable', 'string', 'max:60'],
             'acquisitions.*.supplier' => ['nullable', 'string', 'max:120'],
@@ -168,6 +168,18 @@ class StoreJournalEntryApiRequest extends FormRequest
                 $total = array_sum(array_map(fn ($p) => (float) ($p['share'] ?? 0), (array) ($article['people'] ?? [])));
                 if (is_array($article) && abs($total - 100) > 0.0001) {
                     $validator->errors()->add("acquisitions.{$index}.people", __('app.acquisition_shares_total'));
+                }
+            }
+
+            // Spec 015: articles name their lines all or none; an article
+            // for the whole receipt next to line articles would lock it.
+            $articles = array_values(array_filter((array) $this->input('acquisitions', []), 'is_array'));
+            $withLine = array_filter($articles, fn (array $a) => array_key_exists('line', $a));
+            if ($withLine !== [] && count($withLine) < count($articles)) {
+                foreach ((array) $this->input('acquisitions', []) as $index => $article) {
+                    if (is_array($article) && ! array_key_exists('line', $article)) {
+                        $validator->errors()->add("acquisitions.{$index}.line", __('app.acquisition_line_invalid'));
+                    }
                 }
             }
 

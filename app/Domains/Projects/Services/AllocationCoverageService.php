@@ -206,11 +206,19 @@ class AllocationCoverageService
             ->get(['transaction_line_id', 'cost_center_id', 'employee_id'])
             ->groupBy('transaction_line_id');
 
-        // Receipts of acquisitions, and entries writing off a fixed asset.
+        // Receipts of acquisitions, and entries writing off a fixed asset. An
+        // acquisition on one line (spec 015) stands for that line only.
         $acquisitionEntries = Acquisition::withoutGlobalScopes()
             ->where('organization_id', $organizationId)
             ->whereNotNull('journal_entry_id')
+            ->whereNull('transaction_line_id')
             ->pluck('journal_entry_id')
+            ->flip();
+        $acquisitionLines = Acquisition::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->whereNotNull('transaction_line_id')
+            ->pluck('transaction_line_id')
+            ->map(fn ($id) => (int) $id)
             ->flip();
         $assetEntries = DB::table('transaction_lines')
             ->join('accounts', 'accounts.id', '=', 'transaction_lines.account_id')
@@ -219,7 +227,7 @@ class AllocationCoverageService
             ->pluck('transaction_lines.journal_entry_id')
             ->flip();
 
-        return $lines->map(function ($line) use ($blocks, $allocations, $internal, $acquisitionEntries, $assetEntries) {
+        return $lines->map(function ($line) use ($blocks, $allocations, $internal, $acquisitionEntries, $acquisitionLines, $assetEntries) {
             $own = $allocations->get($line->id, collect());
             $projects = $own->whereNotNull('cost_center_id')->pluck('cost_center_id')->map(fn ($id) => (int) $id);
             $isCost = $line->type === AccountType::Expense->value;
@@ -228,7 +236,7 @@ class AllocationCoverageService
 
             $line->category = match (true) {
                 $projects->isNotEmpty() && ! $onlyInternal => self::ASSIGNED,
-                $isCost && ! $payroll && isset($acquisitionEntries[$line->journal_entry_id]) => self::ACQUISITION,
+                $isCost && ! $payroll && (isset($acquisitionEntries[$line->journal_entry_id]) || isset($acquisitionLines[(int) $line->id])) => self::ACQUISITION,
                 $isCost && ! $payroll && $own->whereNotNull('employee_id')->isNotEmpty() => self::PERSON,
                 $projects->isNotEmpty() => self::GENERAL,
                 isset($blocks[(int) $line->account_id]) => self::GENERAL,

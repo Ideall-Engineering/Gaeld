@@ -141,6 +141,9 @@ class PurchaseCarrierService
             foreach ($purchaseLines as $index => $line) {
                 $isCost = $this->receipts->isCost($line->code);
                 $ownArticles = $onLine->get($line->id, collect());
+                // A reversed receipt is listed only for what still charges
+                // someone; its other lines are no purchase any more.
+                $skipRow = isset($reversed[$entryId]) && $whole->isEmpty() && $ownArticles->isEmpty();
                 $acquisitionId = null;
                 $lock = null;
                 if ($wholeCarrier !== null) {
@@ -166,6 +169,9 @@ class PurchaseCarrierService
                     ? $grossLeft
                     : Money::round(bcdiv(bcmul(Money::of((string) $line->debit), Money::of($gross), 8), Money::of($net), 8));
                 $grossLeft = Money::subtract($grossLeft, $lineGross);
+                if ($skipRow) {
+                    continue;
+                }
                 $text = trim((string) ($line->description ?? ''));
 
                 $rows[] = [

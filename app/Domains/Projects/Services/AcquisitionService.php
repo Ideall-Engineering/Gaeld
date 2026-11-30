@@ -66,9 +66,12 @@ class AcquisitionService
                 'journal_entry_id' => $attributes['journal_entry_id'] ?? null,
                 // Spec 015: the purchase line it stands for; a form that does
                 // not send it keeps the line it had.
-                'transaction_line_id' => array_key_exists('transaction_line_id', $attributes)
-                    ? ($attributes['transaction_line_id'] !== null && $attributes['transaction_line_id'] !== '' ? (int) $attributes['transaction_line_id'] : null)
-                    : $acquisition?->transaction_line_id,
+                'transaction_line_id' => match (true) {
+                    array_key_exists('transaction_line_id', $attributes) => $attributes['transaction_line_id'] !== null && $attributes['transaction_line_id'] !== '' ? (int) $attributes['transaction_line_id'] : null,
+                    // Moved to another receipt: the old receipt's line is not its own.
+                    ($attributes['journal_entry_id'] ?? null) !== $acquisition?->journal_entry_id => null,
+                    default => $acquisition?->transaction_line_id,
+                },
                 'notes' => $attributes['notes'] ?? null,
             ];
 

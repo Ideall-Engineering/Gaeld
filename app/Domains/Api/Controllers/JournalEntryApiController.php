@@ -569,6 +569,11 @@ class JournalEntryApiController extends Controller
             $this->releaseReservation($reservation, $idempotency);
 
             return $this->domainError($exception);
+        } catch (ValidationException $exception) {
+            // Spec 015: an article that would lose its line refuses the change.
+            $this->releaseReservation($reservation, $idempotency);
+
+            throw $exception;
         }
     }
 
