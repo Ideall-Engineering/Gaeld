@@ -22,9 +22,11 @@ use App\Domains\Accounting\Services\LedgerService;
 use App\Domains\Accounting\Services\VatEntryWriter;
 use App\Domains\Projects\Enums\AllocationSource;
 use App\Domains\Projects\Services\LineAllocationService;
+use App\Domains\Projects\Services\PurchaseLineLinks;
 use App\Support\Money;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Changes a posted journal entry in place while its period is still open.
@@ -43,6 +45,7 @@ class AmendPostedJournalEntryAction
         private JournalEntryRevisionRecorder $revisions,
         private VatEntryWriter $vatEntryWriter,
         private LineAllocationService $allocations,
+        private PurchaseLineLinks $purchaseLines,
     ) {}
 
     /**
@@ -50,6 +53,7 @@ class AmendPostedJournalEntryAction
      * @throws JournalEntryNotEditableException When the entry or its new date is locked
      * @throws BankAmountChangeUnacknowledgedException When a bank-linked amount changes unconfirmed
      * @throws DuplicateReferenceException When the new reference is taken or reserved
+     * @throws ValidationException When an article on a line would lose its line
      */
     public function execute(JournalEntry $entry, JournalEntryData $data, JournalEntryChangeContext $context): JournalEntry
     {
@@ -72,6 +76,7 @@ class AmendPostedJournalEntryAction
             $revision = $this->revisions->record($locked, JournalEntryRevisionKind::Updated, $context);
 
             $allocationsBefore = $this->allocations->captureLines($locked);
+            $purchaseLinks = $this->purchaseLines->capture($locked);
             $rebuilt = [];
 
             VatEntry::query()->where('journal_entry_id', $locked->id)->get()->each->delete();
@@ -108,6 +113,7 @@ class AmendPostedJournalEntryAction
                 $rebuilt,
                 $context->source === JournalCorrectionSource::Api ? AllocationSource::Api : AllocationSource::Manual,
             );
+            $this->purchaseLines->relink($locked, $purchaseLinks, $allocationsBefore, $rebuilt);
 
             return [$locked, $previousRevision, $revision->id];
         });

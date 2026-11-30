@@ -413,6 +413,25 @@ class LineAllocationService
     }
 
     /**
+     * The one new line that clearly replaces an old one, by the same rule as
+     * inherit(): null when no new line or more than one would take it.
+     *
+     * @param  array<int, array{account_id: string, debit: string, credit: string, allocations: array<int, LineAllocationData>}>  $before
+     * @param  array<int, JournalLineData>  $lines
+     */
+    public function successorOf(array $before, int $oldIndex, array $lines): ?int
+    {
+        $found = [];
+        foreach ($lines as $index => $line) {
+            if ($this->findPredecessor($before, $line, $lines) === $oldIndex) {
+                $found[] = $index;
+            }
+        }
+
+        return count($found) === 1 ? $found[0] : null;
+    }
+
+    /**
      * The old line a new one clearly replaces, or null when that is not
      * clear.
      *
