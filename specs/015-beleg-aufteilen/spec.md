@@ -1,103 +1,113 @@
-# Feature Specification: Beleg aufteilen
+# Feature Specification: Beleg aufteilen (Träger je Buchungszeile)
 
 **Feature Branch**: `feature/beleg-aufteilen`
 
-**Created**: 2026-11-29
+**Created**: 2026-11-29, umgeschrieben 2026-11-30
 
 **Status**: Entwurf, Entscheide zur Durchsicht
 
-**Input**: Mit Spec 014 hat jeder Einkauf genau einen Träger: einen Auftrag, eine Person oder alle. Eine Sammelbestellung enthält aber oft Dinge für verschiedene Träger, zum Beispiel Material für einen Auftrag, ein Gerät für eine Person und Büromaterial für alle. Gewünscht ist: einen Beleg in Positionen aufteilen, jede Position mit ihrem eigenen Träger. Die Positionen tippt man in einem Dialog ein, oder ein Vorschlag (aus dem Beleg gelesen, von aussen über die Schnittstelle geschrieben) füllt sie vor.
+**Input**: Mit Spec 014 hat jeder Einkauf genau einen Träger: einen Auftrag, eine Person oder alle. Eine Sammelbestellung enthält aber oft Dinge für verschiedene Träger, zum Beispiel ein Gerät für eine Person, Material für einen Auftrag und Büromaterial für alle. Gewünscht ist, solche Belege in Positionen aufzuteilen, jede mit ihrem eigenen Träger. Aufgeteilt wird bei der Erfassung: Jede Position wird eine eigene Zeile der Buchung, mit eigenem Text und eigenem Konto. «Wer trägt es?» arbeitet dafür je Zeile statt je Beleg.
 
 ## Warum
 
-Ein Beleg mit Positionen für verschiedene Träger lässt sich heute nur ganz einem Träger geben. Das ist bei jeder Wahl falsch: Der Auftrag trägt das Büromaterial mit, oder die Person trägt das Auftragsmaterial, oder alle tragen das Gerät der Person. Der Umweg über die Buchung (Kostenzeile prozentual auf Aufträge verteilen) kennt keine Personen und verliert die Texte. Belege mit mehreren Artikeln sind seit Spec 014 sogar ganz gesperrt.
+- Ein Beleg mit Positionen für verschiedene Träger lässt sich heute nur ganz einem Träger geben. Das ist bei jeder Wahl falsch.
+- Wird bei der Erfassung aufgeteilt, wird auch die Buchhaltung richtig: Das Gerät steht auf dem Anlagekonto, die Kabel auf Material, das Papier auf Büromaterial. Es gibt keine zweite Liste neben der Buchung, die mit ihr übereinstimmen müsste.
 
 ## Ausgangslage
 
-- Ein Einkauf hat Zeilen auf Kostenkonten (4, 6) und auf Anlagekonten (15 bis 17), dazu Vorsteuer und Zahlung.
-- Ein Auftrag trägt einen Teil einer Kostenzeile über eine Zuordnung mit Prozentanteil. Eine Zeile darf teilweise zugeordnet sein; was nicht zugeordnet ist, bleibt im Kostenblock. Je Zeile darf jeder Auftrag nur einmal vorkommen.
-- Eine Person trägt etwas über eine Anschaffung (Artikel mit Nettobetrag und Personenanteilen). Anschaffungen hängen am Beleg, nicht an einer Zeile. Das Steering zieht ihre Summe (ohne den Teil auf Anlagekonten) von den Kostenzeilen des Belegs ab, Zeile für Zeile.
-- Spec 014 leitet den Träger eines Belegs aus Zuordnungen, Anschaffungen und dem Vermerk «bestätigt allgemein» ab. Ein Beleg mit verschiedenen Trägern gilt als «aufgeteilt» und ist gesperrt.
-- Heute gibt es Belege mit mehreren Artikeln (aus der Zeit vor Spec 014), teils mit zwei Personen je Artikel.
-- Die Belege selbst liegen als Link (`document_url`) an der Buchung, meist in einem Cloudspeicher. Gäld liest sie nicht.
+- Die Einkäufe werden als Buchungen erfasst, von Hand oder über die Schnittstelle. Eine Buchung kann mehrere Zeilen haben, jede mit Konto, Betrag, Text und Zuordnungen (Auftrag und/oder Person, mit Anteil).
+- Spec 014 gibt einem Beleg als Ganzem einen Träger. Ein Beleg, dessen Zeilen bei verschiedenen Trägern sind, gilt als «aufgeteilt» und ist gesperrt.
+- Einer Person wird ein Einkauf über eine Anschaffung belastet. Anschaffungen hängen am Beleg, nicht an einer Zeile. Das Steering zieht ihre Summe (ohne den Teil auf Anlagekonten) Zeile für Zeile von den Kostenzeilen des Belegs ab. Hat ein Beleg eine Anschaffung, zählt eine Zuordnung einer Zeile zu einer Person nicht (damit nichts doppelt zählt).
+- Seit `.218` zeigt die Übersicht «Zugewiesen» je Träger eine Ebene je Konto.
+- In einem abgerechneten MWST-Quartal lassen sich Beträge und Konten einer Buchung nicht mehr direkt ändern, nur über eine Korrekturbuchung.
+
+## Ansätze
+
+| Ansatz | Was er bedeutet | Entscheid |
+|---|---|---|
+| A. Positionen als eigene Liste je Beleg | Positionen mit Text, Betrag und Träger neben der Buchung; Gäld leitet Prozentanteile und Artikel daraus ab. | Verworfen (Rücksprache 2026-11-30): Die Buchhaltung bliebe auf einem Konto, und eine zweite Liste müsste dauernd mit der Buchung übereinstimmen (Rundung, brutto in netto, Änderungen an der Buchung). |
+| B. Aufteilen bei der Erfassung, Träger je Zeile | Jede Position wird eine Zeile der Buchung. «Wer trägt es?» kennt Träger je Zeile. | **Gewählt.** |
+
+Innerhalb von B, wie eine Zeile einer Person belastet wird:
+
+| Variante | Entscheid |
+|---|---|
+| Zuordnung der Zeile zur Person (ohne Auftrag) | Verworfen: keine Artikelliste mit Rückgabefrist und Garantie, und auf einem Beleg mit Anschaffung würde sie heute nicht zählen. |
+| Anschaffung, die an der Zeile hängt | **Gewählt** (Entscheid Claude): gleich wie Spec 014 für ganze Belege, mit Artikel, Rückgabefrist und Garantie. |
 
 ## Entscheide
 
 | Frage | Entscheid |
 |---|---|
-| Ansatz | Positionen als eigene Liste je Beleg (Text, Betrag, Konto, Träger). Gäld leitet daraus die Zuordnungen und Anschaffungen selbst ab. Die Buchung wird nie verändert. Verworfen: Positionen nur in Prozentanteile umrechnen und vergessen (Texte gehen verloren, Rundungsbeträge beim erneuten Öffnen, kein Platz für Vorschläge); die Buchung in Zeilen teilen (ändert die Buchhaltung, MWST, abgeschlossene Quartale). |
-| Einstieg | In der Auswahl «Wer trägt es?» jedes Belegs, offen oder zugewiesen, steht zuoberst «Aufteilen …». Es öffnet den Dialog. Ein aufgeteilter Beleg hat in der Übersicht stattdessen «Aufteilung bearbeiten …». |
-| Dialog | Kopf: Datum, Text, Link zum Beleg, Betrag brutto und netto, MWST-Satz. Darunter eine Tabelle mit Zeilen: Text, Betrag, Konto (nur wenn der Beleg mehrere Einkaufskonten hat), Träger (dieselbe Auswahl wie in Spec 014). «Position hinzufügen», Zeile löschen. Unten «Verteilt CHF x von CHF y, offen CHF z», je Konto, wenn es mehrere gibt. Speichern erst, wenn nichts mehr offen ist. |
-| Betrag | Eingegeben wird der Betrag, wie er auf dem Beleg steht, also inklusive MWST. Gäld rechnet ihn anteilig in netto um (Nettobetrag des Kontos mal Position durch Brutto des Kontos). Die letzte Position eines Kontos bekommt die Rundungsdifferenz, damit die Nettobeträge eines Kontos genau seinen Nettobetrag ergeben. Bei einem Beleg ohne MWST sind brutto und netto gleich. |
-| Brutto je Konto | Hat ein Beleg mehrere Einkaufskonten, verteilt Gäld das Brutto des Belegs anteilig auf die Konten (Rundungsdifferenz auf das letzte Konto). Der Dialog zeigt diese Zielwerte je Konto. Haben die Konten verschiedene MWST-Sätze, stimmen die Zielwerte nicht mit dem Beleg überein: Die Zielwerte lassen sich deshalb im Dialog ändern, solange sie zusammen das Brutto des Belegs ergeben. Das Brutto des Belegs ist, was er über Bank, Kasse oder Kreditkarte bezahlt (wie in Spec 014). |
-| Versand, Gebühren | Sind gewöhnliche Positionen mit eigenem Träger. |
-| Rabatt | Keine negativen Positionen. Ein Rabatt wird in die Beträge der betroffenen Positionen eingerechnet. Der Dialog sagt das in einer Zeile. |
-| Anzahl | Mindestens 2, höchstens 50 Positionen. Eine Position allein ist die gewöhnliche Zuweisung aus Spec 014. |
-| Auftrag | Die Positionen eines Auftrags auf einem Konto werden zu einer Zuordnung je Kostenzeile mit dem Anteil, der genau ihren Nettobetrag ergibt (vier Nachkommastellen; Gäld wählt den Anteil so, dass die Rundung den Betrag auf den Rappen trifft). Hat ein Konto mehrere Kostenzeilen, füllt Gäld sie der Reihe nach. Für Positionen auf einem Anlagekonto wird kein Auftrag angeboten (wie Spec 014). |
-| Person | Je Position eine Anschaffung: Artikel ist der Text der Position, Datum und Lieferant wie beim Beleg, Brutto und Netto der Position, die Person zu 100 %. |
-| Allgemein, Kostenkonto | Nichts wird angelegt; der Betrag bleibt im Kostenblock. |
-| Allgemein, Anlagekonto | Je Position eine Anschaffung, die die Inhaber zu gleichen Teilen tragen (wie Spec 014). |
-| Bestehende Artikel | Beim erneuten Speichern behält eine Position ihre Anschaffung, solange sie bei einer Person oder allgemein auf einem Anlagekonto bleibt: Text, Beträge und Personen werden nachgeführt, Kategorie, Rückgabefrist, Garantie, Notizen und Status bleiben. Eine entfernte oder zu Auftrag oder Kostenblock gewechselte Position verliert ihre Anschaffung. |
-| Alte Belege mit mehreren Artikeln | Öffnet man einen solchen Beleg im Dialog, steht jeder Artikel als Position darin, mit seinem Bruttobetrag (ohne Brutto: netto mal Brutto durch Netto des Belegs): eine Person zu 100 % wird diese Person, die Inhaber zu gleichen Teilen werden «allgemein». Zuordnungen der Kostenzeilen zu Aufträgen kommen als eigene Positionen dazu, der Rest des Belegs als Position «Rest», allgemein. War ein Betrag bisher doppelt gezählt (Artikel und Auftrag für dasselbe), ist im Dialog zu viel verteilt, und erst nach der Korrektur lässt sich speichern. Bei mehreren Einkaufskonten hat ein alter Artikel kein Konto; im Dialog muss es gewählt werden. Menge und Stückpreis bleiben, der Stückpreis folgt dem neuen Nettobetrag. Beim Speichern rechnet Gäld die Nettobeträge neu aus dem Brutto; Abweichungen von wenigen Rappen gegenüber dem alten Artikel sind gewollt. Artikel mit anderen Anteilen (zum Beispiel 70/30) bleiben gesperrt, die Seite verweist auf die Anschaffung. |
-| Träger in der Übersicht | Ein aufgeteilter Beleg steht in der Übersicht bei jedem seiner Träger, mit der Summe seiner Positionen dort und dem Hinweis «Teil von CHF …», auf dem richtigen Konto. Die Kontrollzeile zählt diese Teile zu Aufträgen, Personen und Allgemein. «aufgeteilt» bleibt nur für Belege, die auf der Buchung selbst verteilt wurden und keine Positionen haben. |
-| Erstes Aufteilen | «Aufteilen …» geht bei jedem Einkauf, der nicht gesperrt ist. Der Dialog beginnt mit dem heutigen Stand: ein offener Beleg mit einer leeren Zeile über den ganzen Betrag; ein Beleg mit einem Träger mit einer Position über den ganzen Betrag mit diesem Träger (eine bestehende Anschaffung bleibt an dieser Position, mit allen Angaben); ein auf der Buchung verteilter Beleg mit je einer Position pro Auftrag oder Person in seinen Zuordnungen und dem Rest als «allgemein». Lässt sich der heutige Stand so nicht abbilden, bleibt der Beleg gesperrt mit Verweis auf die Buchung. |
-| Wieder ganz | Im Dialog «Aufteilung aufheben»: Positionen, ihre Zuordnungen und Anschaffungen werden gelöst, der Beleg ist wieder offen. Danach geht die gewöhnliche Zuweisung. |
-| Rückgängig | Nach jedem Speichern und nach «Aufteilung aufheben» nennt die Meldung «Rückgängig». Gäld merkt sich den Stand davor (Positionen, Zuordnungen der Kostenzeilen, Anschaffungen mit allen Angaben und Personen, Vermerk «bestätigt allgemein») im Aktivitätsprotokoll und stellt ihn genau so wieder her. Hat sich der Beleg seit dem Speichern anders verändert, lehnt Gäld das Rückgängig ab und sagt warum. |
-| Vorschlag von aussen | Über die Schnittstelle lassen sich für einen offenen Beleg Positionen als Entwurf hinterlegen (Text, Betrag brutto, Konto falls nötig, Träger, Begründung je Beleg, wer ihn schrieb). Ein Entwurf ändert nichts an den Zahlen. In der Liste «Zu klären» steht dann als Vorschlag «Aufteilen in n Positionen» mit «Prüfen»; das öffnet den Dialog vorausgefüllt, gespeichert wird erst dort. Ein Entwurf verdrängt einen hinterlegten Vorschlag aus Spec 014 für denselben Beleg und umgekehrt. |
-| Gültigkeit eines Entwurfs | Ein Entwurf darf um bis zu CHF 0.05 vom Beleg abweichen (Lesefehler); der Dialog zeigt die Abweichung und lässt erst speichern, wenn sie verteilt ist. Ein Träger, der nicht mehr gilt (inaktiver Auftrag, ausgetretene Person, Auftrag auf Anlagekonto), wird im Dialog leer vorgeschlagen und muss gewählt werden. |
-| Rückgabe | Hat ein Artikel einer Aufteilung eine erfasste Rückgabe (ganz oder teilweise), ist der Beleg gesperrt wie in Spec 014, mit Verweis auf die Anschaffung. Positionen folgen einer Rückgabe nicht. |
-| Steering bei mehreren Konten | Das Steering zieht Anschaffungen wie bisher Zeile für Zeile von den Kostenzeilen des Belegs ab, ohne das Konto der Position zu kennen. Liegen die Konten eines aufgeteilten Belegs in verschiedenen Kostenblöcken, kann eine Person-Position deshalb den falschen Block entlasten. Summen je Person, je Auftrag und gesamt stimmen trotzdem. Das ist bei wenigen Belegen der Fall und wird hier nicht gelöst. |
-| Stornierte Belege | Lassen sich nicht aufteilen. Wird ein aufgeteilter Beleg storniert, verhält er sich wie in Spec 014 (wieder öffnen löst alles). |
-| Sperre | Speichern sperrt den Beleg wie das Zuweisen in Spec 014 und prüft danach erneut, ob Beträge und Konten noch stimmen. Hat sich die Buchung inzwischen geändert (andere Beträge oder Konten), lehnt Gäld ab und der Dialog sagt, dass der Beleg neu geladen werden muss. |
-| Protokoll | Aufteilen, Bearbeiten und Aufheben stehen im Aktivitätsprotokoll mit den Positionen davor und danach. |
-| Rechte | Wie Spec 014: Aufteilen braucht das Recht zum Zuordnen, Positionen bei Personen oder auf Anlagekonten zusätzlich das Recht, Anschaffungen zu verwalten. Entwürfe schreiben braucht einen Zugangsschlüssel mit Schreibrecht. |
-| Ort | Seite Anschaffungen, Block «Wer trägt es?». Die Buchungsseite und die Seite «Zuordnen» zeigen die abgeleiteten Zuordnungen wie bisher; ändert jemand dort eine Zuordnung oder Anschaffung eines aufgeteilten Belegs, merkt Gäld beim Anzeigen, dass sie nicht mehr zu den Positionen passt: Der Beleg steht dann als «aufgeteilt» mit dem Hinweis «Aufteilung passt nicht mehr zur Buchung», und «Aufteilung bearbeiten …» stellt sie aus den Positionen wieder her oder lässt sie ändern. Positionen werden nie von selbst gelöscht. |
-| Nicht Teil davon | Beleg in Gäld lesen (Texterkennung, Abruf aus dem Cloudspeicher), Menge und Stückpreis je Position, negative Positionen, Erträge aufteilen, mehrere Belege auf einmal aufteilen. |
+| Einheit | Die Einkaufszeile: eine Zeile im Soll auf einem Kostenkonto (4, 6) oder Anlagekonto (15 bis 17) eines bezahlten Belegs (wie in Spec 014). Ein Beleg mit einer einzigen Einkaufszeile verhält sich genau wie heute. |
+| Liste «Zu klären» | Ein Beleg mit mehreren offenen Einkaufszeilen steht als eine Zeile mit «n Positionen» und lässt sich aufklappen. Zugeklappt gibt die Auswahl allen seinen offenen Zeilen denselben Träger (wie heute). Aufgeklappt hat jede Zeile ihre eigene Auswahl, mit dem Text der Zeile (ohne Text der Buchungstext) und ihrem Konto. |
+| Übersicht «Zugewiesen» | Jede Einkaufszeile steht bei ihrem Träger auf ihrem Konto, mit dem Text der Zeile und dem Beleg dazu. Hat der Beleg weitere Zeilen, steht «Teil von CHF …» (Netto des ganzen Belegs). Umbuchen wirkt auf die eine Zeile. |
+| Auftrag | Die Zeile bekommt eine Zuordnung zum Auftrag zu 100 %. Für Zeilen auf Anlagekonten wird kein Auftrag angeboten. |
+| Person | Gäld legt eine Anschaffung an, die an der Zeile hängt: Artikel ist der Text der Zeile (sonst der Buchungstext), Nettobetrag der Zeile, die Person zu 100 %. |
+| Allgemein, Kostenkonto | Die Zeile bleibt im Kostenblock. Der Vermerk «bestätigt allgemein» gilt neu je Zeile. |
+| Allgemein, Anlagekonto | Eine Anschaffung an der Zeile, die die Inhaber zu gleichen Teilen tragen (wie Spec 014). |
+| Steering | Eine Anschaffung, die an einer Zeile hängt, entlastet genau diese Zeile. Anschaffungen ohne Zeile (alle bisherigen) wirken wie heute auf den ganzen Beleg. Die Regel «Anschaffung vorhanden: Zuordnung zu einer Person zählt nicht» gilt je Zeile für Anschaffungen an der Zeile und für den ganzen Beleg nur noch bei Anschaffungen ohne Zeile. Eine Zeile hat nie zugleich eine Anschaffung und eine Zuordnung zu einer Person: Zuweisen löst das andere, die Schnittstelle lehnt es ab (422). Summen je Auftrag, je Person und gesamt bleiben für alle bestehenden Belege unverändert; ein Test prüft das. |
+| Gesperrte Zeile | Eine Zeile mit mehreren Zuordnungen (zum Beispiel 30 % Auftrag A, 70 % Auftrag B) gilt als «aufgeteilt» und wird auf der Buchung geändert, wie heute. Ein Beleg mit Anschaffungen ohne Zeile und mehreren Einkaufszeilen oder mehreren Artikeln bleibt als Ganzes gesperrt wie heute, mit Verweis auf die Anschaffung. |
+| Bestehende Belege, eine Anschaffung | Ein Beleg mit genau einer Einkaufszeile und einer Anschaffung ohne Zeile verhält sich wie heute. Gäld verknüpft beim nächsten Umbuchen nichts nachträglich. |
+| Buchung ändern | Wird eine Buchung geändert und ihre Zeilen neu aufgebaut, folgt die Anschaffung ihrer Zeile auf dieselbe Weise wie die Zuordnungen (gleiches Konto, Seite und Betrag, sonst die einzige Zeile auf demselben Konto). Ist der Nachfolger unklar, lehnt Gäld die Änderung ab und nennt die Anschaffung, die zuerst gelöst oder an eine andere Zeile gehängt werden muss (Entscheid Claude: lieber ablehnen als falsche Zahlen im Steering). |
+| Anschaffung an eine Zeile hängen | Eine bestehende Anschaffung lässt sich an eine Einkaufszeile ihres Belegs hängen oder davon lösen, im Formular der Anschaffung (Auswahl «Zeile», nur bei Belegen mit mehreren Einkaufszeilen) und über die Schnittstelle (`transaction_line_id` beim Ändern einer Anschaffung). Ebenso lässt sie sich an einen anderen Beleg hängen. So behalten bestehende Artikel Rückgabefrist und Garantie, wenn ihr Beleg aufgeteilt wird. |
+| Vorschläge | Wie Spec 014, aber je Zeile: für Verlauf und Kostenblock zählen Konto und Text der Zeile (ohne Text der Buchungstext); der Name einer Person im Text der Zeile oder der Buchung. Ein hinterlegter Vorschlag gilt für den ganzen Beleg oder, mit Angabe der Zeile, für eine Zeile. |
+| Erfassen über die Schnittstelle | `POST /api/v1/journal-entries`: Zeilen tragen wie heute Text und Zuordnungen. Neu darf ein Artikel in `acquisitions[]` mit `line` (Nummer der Zeile in der Anfrage, ab 0) angeben, an welcher Zeile er hängt; dann muss sein Nettobetrag dem der Zeile entsprechen. Ohne `line` wie heute. `line` gibt es nur in der ausführlichen Form mit Soll und Haben je Zeile, nicht in der Kurzform mit Brutto und MWST-Code. `no_acquisition: true` darf neu zusammen mit `acquisitions[]` stehen und heisst dann: Kostenzeilen ohne Zuordnung und ohne Artikel sind bestätigt allgemein. Zeilen auf Anlagekonten ohne Artikel bleiben offen. |
+| Erfassen von Hand | Das Buchungsformular bleibt, wie es ist: mehrere Zeilen mit Text und Konto. Die Träger werden danach in «Wer trägt es?» gesetzt. |
+| Aufteilen auf Auftrag | Claude teilt einen Beleg nur auf, wenn die Inhaberin es für einen bestimmten Beleg verlangt. Ablauf: Claude liest den Beleg, zeigt die Positionen mit Konto, Betrag und Träger im Chat, und bucht erst nach dem OK. Kein Vorschlag zum Aufteilen kommt von selbst, weder in Gäld noch über die Schnittstelle. |
+| Bestehende Belege aufteilen | Ist die Periode offen, ändert Claude die Buchung direkt (Zeilen statt einer Zeile, Beträge und MWST unverändert). Ist das MWST-Quartal abgerechnet, geht es nur mit Storno und neuer Buchung; Claude fragt vorher. Bestehende Anschaffungen hängt Claude danach an ihre Zeile (bei Storno an die Zeile der neuen Buchung), bestehende Zuordnungen und der Vermerk «bestätigt allgemein» werden je Zeile neu gesetzt. Passt ein Artikel zu keiner Position, fragt Claude. Nach dem Aufteilen zeigt die Kontrollzeile keine Differenz und kein Betrag zählt doppelt; Claude prüft das und meldet es. |
+| Netto je Zeile | Jede Zeile trägt ihren Nettobetrag; die Vorsteuer bleibt eine eigene Zeile wie heute. Bei Positionen mit Preisen inklusive MWST rechnet, wer erfasst, netto aus; Rundungsdifferenzen gehen auf die grösste Position. |
+| Kontrolle | Die Kontrollzeile summiert Einkaufszeilen statt Belege und geht weiterhin auf: Aufträge + Personen + Allgemein + offen + aufgeteilt = alle Einkäufe. |
+| Rückgängig | Wie Spec 014, je Zeile. |
+| Protokoll | Wie Spec 014, mit der Zeile. |
+| Rechte | Wie Spec 014. |
+| Nicht Teil davon | Ein Dialog zum Aufteilen in Gäld, Beleg in Gäld lesen, Positionen neben der Buchung, automatisches Verknüpfen bestehender Anschaffungen mit Zeilen, Erträge. |
 
-## US1 Einen Beleg im Dialog aufteilen (P1)
+## US1 Träger je Zeile (P1)
 
-Als Inhaberin öffne ich bei einer Sammelbestellung «Aufteilen …», tippe die Positionen mit Betrag und Träger ein und speichere.
+Als Inhaberin sehe ich bei einem Beleg mit mehreren Zeilen jede Position mit Text, Konto und Betrag und gebe jeder ihren Träger.
 
 **Abnahme**
 
-1. Ein Beleg CHF 108.10 brutto (100.00 netto, 8.1 %) auf einem Kostenkonto, aufgeteilt in 54.05 Auftrag A, 32.43 Person P, 21.62 allgemein: Die Kostenzeile hat eine Zuordnung zu A mit 50 %, es gibt eine Anschaffung für P über 30.00 netto, 20.00 bleiben im Kostenblock. Im Steering zählt A um 50.00 weniger, P hat 30.00 mehr unter «Bezogen», der Kostenblock 20.00.
-2. Zwei Positionen desselben Auftrags auf demselben Konto ergeben eine einzige Zuordnung mit der Summe.
-3. Nettobeträge mit Rundung (zum Beispiel drei Positionen von je CHF 10.00 brutto auf einem Beleg von CHF 30.00 brutto, 27.76 netto): Die Nettobeträge sind 9.25, 9.25 und 9.26, ergeben zusammen genau 27.76, und jede Zuordnung trifft ihren Betrag im Steering auf den Rappen.
-4. Ein Beleg mit Kostenkonto und Anlagekonto: Positionen auf dem Anlagekonto bieten keinen Auftrag an; allgemein dort ergibt eine Anschaffung der Inhaber zu gleichen Teilen.
-5. Speichern ist nicht möglich, solange etwas offen ist, eine Position keinen Träger hat, ein Betrag nicht positiv ist oder weniger als zwei Positionen da sind.
-6. Nach dem Speichern ist die Summe aller Töpfe im Steering gleich dem Ergebnis des Hauptbuchs wie zuvor; keine Buchung ist verändert.
-7. «Rückgängig» nach dem ersten Aufteilen stellt den vorherigen Träger her und entfernt Positionen, Zuordnungen und Anschaffungen der Aufteilung.
+1. Ein Beleg mit drei Zeilen (Anlagekonto 1'200, Material 80, Büromaterial 20): Die Zeile auf dem Anlagekonto geht an Person P, Material an Auftrag A, Büromaterial bleibt allgemein. Es gibt eine Anschaffung für P über 1'200 an dieser Zeile, die Materialzeile hängt zu 100 % an A, die Büromaterialzeile bleibt im Kostenblock. Im Steering hat P 1'200 mehr unter «Bezogen», A zählt 80 weniger, der Kostenblock trägt 20.
+2. Zugeklappt mit einem Träger für alle: alle offenen Zeilen bekommen ihn, wie in Spec 014.
+3. Eine Zeile auf einem Anlagekonto bietet keinen Auftrag an.
+4. Eine Person auf einer Kostenzeile: Anschaffung an der Zeile, und der Kostenblock trägt genau diese Zeile nicht mehr, die übrigen Zeilen unverändert.
+5. Eine Zeile mit 30/70 auf zwei Aufträge ist gesperrt mit Verweis auf die Buchung.
+6. Nach jeder Zuweisung ist die Summe aller Töpfe im Steering gleich dem Ergebnis des Hauptbuchs wie zuvor; keine Buchung ist verändert.
 
-## US2 Aufteilung ansehen und ändern (P1)
-
-**Abnahme**
-
-1. Ein aufgeteilter Beleg steht in der Übersicht bei jedem Träger auf dem richtigen Konto mit seinem Teil und «Teil von CHF …». Die Kontrollzeile geht auf und zählt die Teile bei Aufträgen, Personen und Allgemein.
-2. «Aufteilung bearbeiten …» öffnet den Dialog mit den gespeicherten Positionen, Beträgen und Trägern.
-3. Eine Position von Person P auf Person Q geändert: dieselbe Anschaffung, nun bei Q, Rückgabefrist und Garantie unverändert.
-4. Eine Position von Person P auf einen Auftrag geändert: die Anschaffung ist weg, die Zuordnung des Auftrags wächst um den Betrag.
-5. «Aufteilung aufheben» macht den Beleg wieder offen ohne Zuordnungen und Anschaffungen der Aufteilung.
-6. Ein alter Beleg mit drei Artikeln für zwei Personen öffnet sich mit drei Positionen und, falls etwas übrig ist, einer Position «Rest». Ein Beleg mit einem Artikel zu 70/30 bleibt gesperrt mit Verweis auf die Anschaffung.
-7. Wird eine Zuordnung eines aufgeteilten Belegs auf der Buchung geändert, steht er als «aufgeteilt» mit dem Hinweis «Aufteilung passt nicht mehr zur Buchung»; seine Positionen bleiben, und Speichern im Dialog stellt Zuordnungen und Anschaffungen wieder aus ihnen her.
-
-## US3 Entwürfe von aussen (P2)
-
-Ein Programm mit Zugangsschlüssel liest einen offenen Beleg, erkennt seine Positionen und hinterlegt sie als Entwurf.
+## US2 Übersicht und Umbuchen je Zeile (P1)
 
 **Abnahme**
 
-1. `PUT /api/v1/acquisitions/unassigned/{Buchung}/positions` mit `positions` (je `text`, `amount` brutto, `account` falls der Beleg mehrere Einkaufskonten hat, `carrier` wie in Spec 014: `general`, `job:<id>`, `person:<uuid>`) und `reason` legt den Entwurf an oder ersetzt ihn; `DELETE` entfernt ihn.
-2. `GET /api/v1/acquisitions/unassigned` liefert je Beleg den Entwurf mit, falls einer besteht.
-3. Abgelehnt (422): Beleg nicht offen oder storniert, weniger als 2 oder mehr als 50 Positionen, Betrag nicht positiv, Summe weicht um mehr als CHF 0.05 vom Brutto ab, Konto gehört nicht zum Beleg, Träger fremd oder ungültig.
-4. Ein Entwurf ändert keine Zuordnung, keine Anschaffung und keine Zahl im Steering.
-5. In «Zu klären» steht der Beleg mit dem Vorschlag «Aufteilen in n Positionen», Begründung und Autor; «Prüfen» öffnet den Dialog vorausgefüllt. «Vorschläge der Ausgewählten übernehmen» und «Alle bestätigen» wenden einen Entwurf nie an.
-6. Wird der Beleg entschieden (aufgeteilt oder als Ganzes zugewiesen), ist der Entwurf weg.
+1. Jede Einkaufszeile steht in «Zugewiesen» genau einmal, bei ihrem Träger auf ihrem Konto, mit Text und «Teil von CHF …», wenn der Beleg mehrere Zeilen hat.
+2. Eine Zeile von Person P auf Auftrag A umgebucht: ihre Anschaffung ist weg, die Zeile hängt an A; die anderen Zeilen des Belegs bleiben, wie sie waren.
+3. «Wieder offen» für eine Zeile stellt nur sie zurück in «Zu klären».
+4. Die Kontrollzeile geht auf; ein Test baut Belege mit einer und mit mehreren Zeilen in allen Fällen und prüft die Summe.
+5. «Rückgängig» nach einer Zuweisung oder Umbuchung stellt die betroffenen Zeilen wieder her.
+
+## US3 Steering und Bestand (P1)
+
+**Abnahme**
+
+1. Für einen Bestand aus Belegen mit Anschaffungen ohne Zeile, Zuordnungen zu Personen und Aufträgen ergeben Steering, Kostenblöcke und Personen vor und nach der Änderung dieselben Zahlen.
+2. Ein Beleg mit einer Anschaffung an der Anlagezeile und einer Zuordnung einer Kostenzeile zu einer Person: beide zählen bei ihren Personen, nichts doppelt.
+3. Eine Buchung mit Anschaffung an einer Zeile wird geändert (Text, Datum, eine andere Zeile neu): die Anschaffung hängt danach an der Nachfolgezeile. Ist der Nachfolger nicht eindeutig, wird die Änderung abgelehnt mit dem Namen der Anschaffung.
+4. Eine Zeile mit Anschaffung und eine Zuordnung derselben Zeile zu einer Person kommen nie zusammen vor; Zuweisen einer Person auf eine Zeile mit Personenzuordnung ersetzt diese.
+
+## US4 Erfassen über die Schnittstelle (P2)
+
+**Abnahme**
+
+1. `POST /api/v1/journal-entries` mit drei Einkaufszeilen, einer Zuordnung zu einem Auftrag auf einer Zeile, einem Artikel mit `line` und `no_acquisition: true`: Die Buchung, die Zuordnung, die Anschaffung an der richtigen Zeile und «bestätigt allgemein» für die dritte Zeile entstehen in einem Schritt; «Wer trägt es?» zeigt alle drei Zeilen als entschieden.
+2. `line` zeigt auf keine Einkaufszeile, der Nettobetrag des Artikels passt nicht zur Zeile, `line` steht in der Kurzform, oder eine Zeile hat einen Artikel und eine Zuordnung zu einer Person: 422, nichts wird gebucht.
+4. Eine bestehende Anschaffung wird über die Schnittstelle an eine Zeile ihres Belegs gehängt: Rückgabefrist und Garantie bleiben, Steering und Kontrollzeile stimmen danach.
+3. `GET /api/v1/acquisitions/unassigned` liefert offene Einkaufszeilen mit Zeilennummer und Text; `PUT …/suggestion` nimmt optional `line_id`.
 
 ## Technische Leitplanken
 
-- Eine Migration: Tabelle der Positionen je Beleg mit Reihenfolge, Text, Brutto, Netto, Konto, Träger (Auftrag, Person oder allgemein), Stand (Entwurf oder gespeichert), Verweis auf die Anschaffung, Begründung und Autor für Entwürfe. Bestehende Daten bleiben unberührt.
-- Bestehende Bausteine nutzen: `PurchaseCarrierService` (Träger, Sperren, Übersicht, Kontrolle), `LineAllocationService` (Zuordnungen, `splitAmount` für die Rappenprüfung), `AcquisitionService` (Anschaffungen mit Personen), `Carrier`, Inhaber aus `PurchaseCarrierService::owners`.
-- Ein eigener Dienst rechnet Positionen in Zuordnungen und Anschaffungen um und schreibt sie in einer Transaktion mit Sperre auf den Beleg. Er ist der einzige Ort, der Positionen speichert.
-- `PurchaseCarrierService` erkennt Belege mit gespeicherten Positionen und liefert für sie je Träger und Konto den Teil, damit Übersicht und Kontrolle sie verteilt zeigen.
-- Das Steering rechnet weiter nur aus Zuordnungen und Anschaffungen; es kennt keine Positionen.
+- Eine Migration: `acquisitions.transaction_line_id` (nullbar, Verweis auf die Zeile) und `transaction_line_id` für Vorschläge und den Vermerk «bestätigt allgemein». Bestehende Daten bleiben unberührt.
+- `PurchaseCarrierService` arbeitet mit Einkaufszeilen statt Belegen; Liste, Übersicht, Kontrolle, Umbuchen und Rückgängig lesen nur von dort. Die Kontenebene aus `.218` bleibt.
+- `GeneralCostsService` rechnet Anschaffungen mit Zeile auf diese Zeile; ohne Zeile wie bisher.
+- Das Neuaufbauen von Zeilen beim Ändern einer Buchung (`LineAllocationService::inherit`) führt auch die Zeile einer Anschaffung nach.
 - Kein Kunden-, Lieferanten- oder Personenname in Code, Tests oder Texten.
