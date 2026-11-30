@@ -3403,6 +3403,7 @@ return [
     'purchase_carrier_invalid' => 'Choix invalide pour :entry.',
     'purchase_carrier_locked_returned' => ':entry a un retour: veuillez le modifier dans l’acquisition.',
     'purchase_carrier_locked_articles' => ':entry a plusieurs articles: veuillez les modifier dans les acquisitions.',
+    'purchase_carrier_locked_legacy' => ':entry a un article pour toute la pièce. Attache-le d\'abord à une ligne dans les acquisitions.',
     'purchase_carrier_locked_split' => ':entry est réparti: veuillez le modifier sur l’écriture.',
     'purchase_carrier_job_on_asset' => ':entry est un équipement (compte d’immobilisation) et ne peut pas aller à un mandat.',
     'purchase_carrier_note' => 'Créé depuis « Qui le porte ? ».',

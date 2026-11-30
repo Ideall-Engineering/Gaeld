@@ -3458,6 +3458,7 @@ return [
     'purchase_carrier_invalid' => 'Invalid choice for :entry.',
     'purchase_carrier_locked_returned' => ':entry has a return: please change it in the acquisition.',
     'purchase_carrier_locked_articles' => ':entry has several articles: please change them in the acquisitions.',
+    'purchase_carrier_locked_legacy' => ':entry has an article for the whole receipt. Hang it on one line in the acquisitions first.',
     'purchase_carrier_locked_split' => ':entry is split: please change it on the journal entry.',
     'purchase_carrier_job_on_asset' => ':entry is equipment (asset account) and cannot go to a job.',
     'purchase_carrier_note' => 'Created from “Who bears it?”.',

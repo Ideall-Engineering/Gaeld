@@ -31,6 +31,12 @@ class PurchaseCarrierService
     /** Smallest step of a share; the last share takes the rounding of all. */
     private const SHARE_STEP = '0.0001';
 
+    /** @var array<int, int>|null active jobs of the current batch, by id */
+    private ?array $activeJobs = null;
+
+    /** @var array<string, int>|null active people of the current batch, by id */
+    private ?array $activePeople = null;
+
     public function __construct(
         private AcquisitionReceiptCheckService $receipts,
         private LineAllocationService $allocations,
@@ -256,13 +262,14 @@ class PurchaseCarrierService
     }
 
     /**
-     * Give each purchase its carrier: the old one is released (its
-     * acquisition, the allocations of its cost lines, its skip) and the new
-     * one set. All or nothing; the same carrier again changes nothing. The
-     * ledger is never written.
+     * Give purchase lines their carrier (spec 015): the old one is released
+     * (the line's article, its allocations, its skip) and the new one set.
+     * A target without a line means every open line of the receipt, or all
+     * of its lines when none is open. All or nothing; the same carrier again
+     * changes nothing. The ledger is never written.
      *
-     * @param  array<string, Carrier|null>  $targets  journal entry id => carrier
-     * @return array<string, string> journal entry id => previous carrier, for each one that changed
+     * @param  list<array{journal_entry_id: string, line_id: int|null, carrier: Carrier|null}>  $targets
+     * @return list<array{journal_entry_id: string, line_id: int, carrier: string}> previous carrier of each line that changed
      *
      * @throws ValidationException
      */
@@ -271,128 +278,187 @@ class PurchaseCarrierService
         if ($targets === []) {
             return [];
         }
-        $ids = array_map('strval', array_keys($targets));
+        $ids = array_values(array_unique(array_map(fn (array $t) => (string) $t['journal_entry_id'], $targets)));
+        $this->activeJobs = null;
+        $this->activePeople = null;
 
         return DB::transaction(function () use ($organizationId, $targets, $ids, $userId): array {
             // Lock the receipts, then read and check them: two requests at
             // once cannot both see "open" and both create an article.
             JournalEntry::withoutGlobalScopes()->where('organization_id', $organizationId)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id']);
-            $rows = collect($this->purchases($organizationId, '', '', $ids))->keyBy('journal_entry_id');
-            $this->check($organizationId, $targets, $rows);
+            $rows = collect($this->purchases($organizationId, '', '', $ids));
+            $wanted = $this->lineTargets($organizationId, $targets, $rows);
 
             $previous = [];
-            foreach ($targets as $entryId => $target) {
+            foreach ($wanted as [$row, $target]) {
                 /** @var Carrier $target */
-                $row = $rows[$entryId];
                 $current = Carrier::parse($row['carrier']);
                 if ($current !== null && $current->equals($target)) {
                     continue;
                 }
-                $entry = JournalEntry::withoutGlobalScopes()->findOrFail($entryId);
-                $this->release($entry, $row, $userId);
+                $entry = JournalEntry::withoutGlobalScopes()->whereKey($row['journal_entry_id'])->firstOrFail();
+                $this->release($organizationId, $entry, $row, $rows, $userId);
                 $this->apply($organizationId, $entry, $row, $target, $userId);
-                // Decided: a suggestion has done its work.
-                if (! $target->is(Carrier::OPEN)) {
-                    PurchaseSuggestion::withoutGlobalScopes()->where('journal_entry_id', $entry->id)->get()->each->delete();
-                }
 
                 activity()
                     ->performedOn($entry)
-                    ->withProperties(['organization_id' => $organizationId, 'old' => $row['carrier'], 'attributes' => $target->value()])
+                    ->withProperties(['organization_id' => $organizationId, 'line_id' => $row['transaction_line_id'], 'old' => $row['carrier'], 'attributes' => $target->value()])
                     ->event('purchase_carrier')
                     ->log('Purchase carrier changed');
-                $previous[(string) $entryId] = $row['carrier'];
+                $previous[] = ['journal_entry_id' => (string) $row['journal_entry_id'], 'line_id' => (int) $row['transaction_line_id'], 'carrier' => (string) $row['carrier']];
             }
+            $this->forgetDecidedSuggestions($organizationId, $ids);
 
             return $previous;
         });
     }
 
     /**
-     * Everything that would stop a batch, before anything is written.
+     * The lines the targets name, each with its row and carrier, after
+     * everything that would stop the batch is checked.
      *
-     * @param  array<string, Carrier|null>  $targets
-     * @param  Collection<string, array<string, mixed>>  $rows
+     * @param  list<array{journal_entry_id: string, line_id: int|null, carrier: Carrier|null}>  $targets
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @return list<array{0: array<string, mixed>, 1: Carrier}>
      *
      * @throws ValidationException
      */
-    private function check(string $organizationId, array $targets, Collection $rows): void
+    private function lineTargets(string $organizationId, array $targets, Collection $rows): array
     {
+        $byEntry = $rows->groupBy('journal_entry_id');
+        $wanted = [];
         $errors = [];
-        $jobs = Project::withoutGlobalScopes()->where('organization_id', $organizationId)->where('is_active', true)->pluck('id')->map(fn ($id) => (int) $id)->flip();
-        $people = Employee::withoutGlobalScopes()->where('organization_id', $organizationId)->where('is_active', true)->whereNull('deleted_at')->pluck('id')->flip();
+        foreach ($targets as $target) {
+            $entryRows = $byEntry->get((string) $target['journal_entry_id'], collect());
+            $chosen = $target['line_id'] === null
+                ? ($entryRows->where('carrier', Carrier::OPEN)->isNotEmpty() ? $entryRows->where('carrier', Carrier::OPEN) : $entryRows)
+                : $entryRows->where('transaction_line_id', (int) $target['line_id']);
+            if ($chosen->isEmpty()) {
+                $errors[] = __('app.purchase_carrier_not_a_purchase', ['entry' => $entryRows->first()['reference'] ?? (string) $target['journal_entry_id']]);
 
-        foreach ($targets as $entryId => $target) {
-            $row = $rows[$entryId] ?? null;
-            $name = $row['reference'] ?? (string) $entryId;
-            $current = $row !== null ? Carrier::parse($row['carrier']) : null;
-            $errors[] = match (true) {
-                $row === null => __('app.purchase_carrier_not_a_purchase', ['entry' => $name]),
-                $target === null || $target->is(Carrier::SPLIT) => __('app.purchase_carrier_invalid', ['entry' => $name]),
-                $current !== null && $current->equals($target) => null,
-                $row['lock'] !== null => __('app.purchase_carrier_locked_'.$row['lock'], ['entry' => $name]),
-                $row['reversed'] && ! $target->is(Carrier::OPEN) => __('app.purchase_carrier_reversed', ['entry' => $name]),
-                // Split over lines is changed on the entry; one shared article may move.
-                $current?->is(Carrier::SPLIT) === true && $row['acquisition_id'] === null => __('app.purchase_carrier_locked_split', ['entry' => $name]),
-                $target->is(Carrier::JOB) && $row['has_assets'] => __('app.purchase_carrier_job_on_asset', ['entry' => $name]),
-                $target->is(Carrier::JOB) && ! isset($jobs[$target->id]) => __('app.purchase_carrier_invalid', ['entry' => $name]),
-                $target->is(Carrier::PERSON) && ! isset($people[$target->id]) => __('app.purchase_carrier_invalid', ['entry' => $name]),
-                $target->is(Carrier::GENERAL) && $row['has_assets'] && $this->owners($organizationId) === [] => __('app.purchase_carrier_invalid', ['entry' => $name]),
-                default => null,
-            };
+                continue;
+            }
+            foreach ($chosen as $row) {
+                $line = (int) $row['transaction_line_id'];
+                if (isset($wanted[$line])) {
+                    $errors[] = __('app.purchase_carrier_invalid', ['entry' => $row['reference'] ?? '']);
+
+                    continue;
+                }
+                $errors[] = $this->check($organizationId, $row, $target['carrier']);
+                $wanted[$line] = [$row, $target['carrier']];
+            }
         }
         $errors = array_values(array_filter($errors));
         if ($errors !== []) {
             throw ValidationException::withMessages(['carriers' => $errors]);
         }
+
+        /** @var list<array{0: array<string, mixed>, 1: Carrier}> */
+        return array_values($wanted);
     }
 
     /**
-     * Take away what makes the current carrier: the one acquisition, the
-     * allocations of the cost lines, the skip.
+     * Why a line cannot take the carrier, or null.
      *
      * @param  array<string, mixed>  $row
      */
-    private function release(JournalEntry $entry, array $row, ?int $userId): void
+    private function check(string $organizationId, array $row, ?Carrier $target): ?string
     {
-        if ($row['acquisition_id'] !== null) {
-            Acquisition::withoutGlobalScopes()->whereKey($row['acquisition_id'])->firstOrFail()->delete();
-        }
-        $allocated = DB::table('line_allocations')->whereIn('transaction_line_id', $row['cost_lines'])->distinct()->pluck('transaction_line_id');
-        if ($allocated->isNotEmpty()) {
-            $this->allocations->replaceForEntry($entry, $allocated->mapWithKeys(fn ($id) => [(int) $id => []])->all(), AllocationSource::Bulk, $userId);
-        }
-        AcquisitionSkip::withoutGlobalScopes()->where('journal_entry_id', $entry->id)->get()->each->delete();
+        $this->activeJobs ??= Project::withoutGlobalScopes()->where('organization_id', $organizationId)->where('is_active', true)->pluck('id')->map(fn ($id) => (int) $id)->flip()->all();
+        $this->activePeople ??= Employee::withoutGlobalScopes()->where('organization_id', $organizationId)->where('is_active', true)->whereNull('deleted_at')->pluck('id')->flip()->all();
+        $name = $row['reference'] ?? (string) $row['journal_entry_id'];
+        $current = Carrier::parse($row['carrier']);
+
+        return match (true) {
+            $target === null || $target->is(Carrier::SPLIT) => __('app.purchase_carrier_invalid', ['entry' => $name]),
+            $current !== null && $current->equals($target) => null,
+            $row['lock'] !== null => __('app.purchase_carrier_locked_'.$row['lock'], ['entry' => $name]),
+            $row['reversed'] && ! $target->is(Carrier::OPEN) => __('app.purchase_carrier_reversed', ['entry' => $name]),
+            // Split over people or jobs is changed on the entry; one shared article may move.
+            $current?->is(Carrier::SPLIT) === true && $row['acquisition_id'] === null => __('app.purchase_carrier_locked_split', ['entry' => $name]),
+            $target->is(Carrier::JOB) && $row['has_assets'] => __('app.purchase_carrier_job_on_asset', ['entry' => $name]),
+            $target->is(Carrier::JOB) && ! isset($this->activeJobs[$target->id]) => __('app.purchase_carrier_invalid', ['entry' => $name]),
+            $target->is(Carrier::PERSON) && ! isset($this->activePeople[$target->id]) => __('app.purchase_carrier_invalid', ['entry' => $name]),
+            $target->is(Carrier::GENERAL) && $row['has_assets'] && $this->owners($organizationId) === [] => __('app.purchase_carrier_invalid', ['entry' => $name]),
+            default => null,
+        };
     }
 
     /**
-     * Set the new carrier: allocations for a job, an acquisition for a
-     * person, a skip or an acquisition shared by the owners for everyone.
+     * Take away what makes the line's current carrier: its article, its
+     * allocations, its skip. A skip of the whole receipt is turned into skips
+     * of the other lines it made general, so they stay as they were.
+     *
+     * @param  array<string, mixed>  $row
+     * @param  Collection<int, array<string, mixed>>  $rows  all rows of the batch, as read before
+     */
+    private function release(string $organizationId, JournalEntry $entry, array $row, Collection $rows, ?int $userId): void
+    {
+        $line = (int) $row['transaction_line_id'];
+        if ($row['acquisition_id'] !== null) {
+            Acquisition::withoutGlobalScopes()->whereKey($row['acquisition_id'])->firstOrFail()->delete();
+        }
+        if (DB::table('line_allocations')->where('transaction_line_id', $line)->exists()) {
+            $this->allocations->replaceForEntry($entry, [$line => []], AllocationSource::Bulk, $userId);
+        }
+        AcquisitionSkip::withoutGlobalScopes()->where('transaction_line_id', $line)->get()->each->delete();
+
+        $whole = AcquisitionSkip::withoutGlobalScopes()->where('journal_entry_id', $entry->id)->whereNull('transaction_line_id')->first();
+        if ($whole !== null) {
+            $whole->delete();
+            $rows->where('journal_entry_id', $entry->id)
+                ->filter(fn (array $other) => (int) $other['transaction_line_id'] !== $line && $other['carrier'] === Carrier::GENERAL && $other['cost_lines'] !== [])
+                ->each(fn (array $other) => AcquisitionSkip::withoutGlobalScopes()->firstOrCreate(['organization_id' => $organizationId, 'journal_entry_id' => $entry->id, 'transaction_line_id' => (int) $other['transaction_line_id']]));
+        }
+    }
+
+    /**
+     * Set the line's new carrier: an allocation for a job, an article for a
+     * person, a skip or an article shared by the owners for everyone.
      *
      * @param  array<string, mixed>  $row
      */
     private function apply(string $organizationId, JournalEntry $entry, array $row, Carrier $target, ?int $userId): void
     {
-        /** @var list<int> $costLines */
-        $costLines = $row['cost_lines'];
+        $line = (int) $row['transaction_line_id'];
         match ($target->type) {
             Carrier::JOB => $this->allocations->replaceForEntry(
                 $entry,
-                collect($costLines)->mapWithKeys(fn (int $id) => [$id => [new LineAllocationData(projectId: (int) $target->id, employeeId: null, source: AllocationSource::Bulk)]])->all(),
+                [$line => [new LineAllocationData(projectId: (int) $target->id, employeeId: null, source: AllocationSource::Bulk)]],
                 AllocationSource::Bulk,
                 $userId,
             ),
             Carrier::PERSON => $this->acquire($organizationId, $row, [(string) $target->id]),
             Carrier::GENERAL => $row['has_assets']
                 ? $this->acquire($organizationId, $row, $this->owners($organizationId))
-                : AcquisitionSkip::withoutGlobalScopes()->firstOrCreate(['organization_id' => $organizationId, 'journal_entry_id' => $entry->id]),
+                : AcquisitionSkip::withoutGlobalScopes()->firstOrCreate(['organization_id' => $organizationId, 'journal_entry_id' => $entry->id, 'transaction_line_id' => $line]),
             default => null,
         };
     }
 
     /**
-     * One article for the whole receipt, borne by the people in equal
-     * parts (four decimals, the last one taking the rest).
+     * A suggestion has done its work once what it is for is decided: one for
+     * a line when that line is, one for the receipt when no line is open.
+     *
+     * @param  list<string>  $entryIds
+     */
+    private function forgetDecidedSuggestions(string $organizationId, array $entryIds): void
+    {
+        $open = collect($this->purchases($organizationId, '', '', $entryIds))->where('carrier', Carrier::OPEN);
+        $openLines = $open->pluck('transaction_line_id')->map(fn ($id) => (int) $id)->flip();
+        $openEntries = $open->pluck('journal_entry_id')->flip();
+        PurchaseSuggestion::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->whereIn('journal_entry_id', $entryIds)
+            ->get()
+            ->reject(fn (PurchaseSuggestion $s) => $s->transaction_line_id !== null ? isset($openLines[$s->transaction_line_id]) : isset($openEntries[$s->journal_entry_id]))
+            ->each->delete();
+    }
+
+    /**
+     * One article for the line, borne by the people in equal parts (four
+     * decimals, the last one taking the rest).
      *
      * @param  array<string, mixed>  $row
      * @param  list<string>  $people
@@ -405,16 +471,19 @@ class PurchaseCarrierService
         foreach ($people as $index => $id) {
             $shares[] = ['employee_id' => $id, 'share' => $index === $count - 1 ? bcsub('100', bcmul($share, (string) ($count - 1), 4), 4) : $share];
         }
-        $item = trim((string) $row['description']) !== '' ? (string) $row['description'] : (string) ($row['reference'] ?? __('app.purchase_carrier_general'));
+        $item = collect([$row['line_text'] ?? null, $row['description'] ?? null, $row['reference'] ?? null])
+            ->map(fn ($text) => trim((string) $text))
+            ->first(fn (string $text) => $text !== '') ?? __('app.purchase_carrier_general');
 
         return $this->acquisitions->save(null, $organizationId, [
             'item' => mb_substr($item, 0, 255),
             'purchased_on' => $row['date'],
             'quantity' => '1',
-            'unit_price' => $row['gross'],
+            'unit_price' => $row['line_gross'],
             'vat_rate' => $row['vat_rate'],
             'net_amount' => $row['net'],
             'journal_entry_id' => $row['journal_entry_id'],
+            'transaction_line_id' => $row['transaction_line_id'],
             'notes' => __('app.purchase_carrier_note'),
         ], $shares);
     }

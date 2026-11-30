@@ -108,9 +108,13 @@ class PurchaseCarrierAssignTest extends TestCase
     public function test_a_locked_or_split_purchase_is_refused(): void
     {
         $other = $this->makeProject('P26-02');
+        // One line shared by two jobs (spec 015: two lines at two jobs are
+        // two lines, each moved on its own).
         $split = $this->book('SPLIT', 'Two jobs', [
-            new JournalLineData(accountId: (string) $this->software->id, debit: '30.00', credit: '0', allocations: [new LineAllocationData(projectId: $this->job->id, employeeId: null)]),
-            new JournalLineData(accountId: (string) $this->software->id, debit: '50.00', credit: '0', allocations: [new LineAllocationData(projectId: $other->id, employeeId: null)]),
+            new JournalLineData(accountId: (string) $this->software->id, debit: '80.00', credit: '0', allocations: [
+                new LineAllocationData(projectId: $this->job->id, employeeId: null, share: '37.5'),
+                new LineAllocationData(projectId: $other->id, employeeId: null, share: '62.5'),
+            ]),
             $this->line($this->bank, '0', '80.00'),
         ]);
         $returned = $this->purchase('RET', 'Cables', $this->software, '20.00');
@@ -195,7 +199,7 @@ class PurchaseCarrierAssignTest extends TestCase
 
         $this->actAsOrg()->post('/projects/purchases/carriers', $items)
             ->assertSessionHasNoErrors()
-            ->assertSessionHas('purchase_undo', [$entry->id => 'open']);
+            ->assertSessionHas('purchase_undo', [['journal_entry_id' => $entry->id, 'line_id' => $this->lineOf($entry->id), 'carrier' => 'open']]);
         $this->actAsOrg()->post('/projects/purchases/carriers', ['items' => [['journal_entry_id' => $entry->id, 'carrier' => 'job:abc']]])
             ->assertSessionHasErrors('items.0.carrier');
     }
@@ -292,9 +296,27 @@ class PurchaseCarrierAssignTest extends TestCase
      * @param  array<string, Carrier|null>  $targets
      * @return array<string, string>
      */
+    /**
+     * The receipts here have one purchase line: a whole receipt is its line
+     * (spec 015 assigns lines; no line means the receipt's lines).
+     *
+     * @param  array<string, Carrier|null>  $targets  journal entry id => carrier
+     * @return array<string, string> journal entry id => previous carrier
+     */
     private function assign(array $targets): array
     {
-        return app(PurchaseCarrierService::class)->assign($this->organization->id, $targets, $this->user->id);
+        $previous = app(PurchaseCarrierService::class)->assign(
+            $this->organization->id,
+            array_map(fn (string $id) => ['journal_entry_id' => $id, 'line_id' => null, 'carrier' => $targets[$id]], array_map('strval', array_keys($targets))),
+            $this->user->id,
+        );
+
+        return collect($previous)->mapWithKeys(fn (array $p) => [$p['journal_entry_id'] => $p['carrier']])->all();
+    }
+
+    private function lineOf(string $entryId): int
+    {
+        return (int) collect(app(PurchaseCarrierService::class)->purchases($this->organization->id, '', '', [$entryId]))->sole()['transaction_line_id'];
     }
 
     private function carrierOf(string $reference): string

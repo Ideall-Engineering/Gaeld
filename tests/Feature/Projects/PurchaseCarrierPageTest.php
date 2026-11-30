@@ -26,7 +26,7 @@ class PurchaseCarrierPageTest extends TestCase
         $anna = $this->person('Anna', 'Alpha');
         $this->purchase('OPEN', 'Domain', $this->software, '20.00');
         $done = $this->purchase('DONE', 'Headset', $this->software, '60.00');
-        app(PurchaseCarrierService::class)->assign($this->organization->id, [$done->id => Carrier::person($anna->id)]);
+        app(PurchaseCarrierService::class)->assign($this->organization->id, [['journal_entry_id' => $done->id, 'line_id' => null, 'carrier' => Carrier::person($anna->id)]]);
 
         $this->actAsOrg()->get('/projects/acquisitions?year=2026')
             ->assertInertia(fn (AssertableInertia $page) => $page

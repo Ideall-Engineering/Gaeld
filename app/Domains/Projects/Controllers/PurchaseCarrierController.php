@@ -9,6 +9,7 @@ use App\Domains\Projects\Support\Carrier;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Who bears a purchase (spec 014): set or move the carrier of purchases,
@@ -21,7 +22,8 @@ class PurchaseCarrierController extends Controller
         $this->authorize('allocate', Project::class);
         $validated = $request->validate([
             'items' => ['required', 'array', 'min:1', 'max:500'],
-            'items.*.journal_entry_id' => ['required', 'uuid', 'distinct'],
+            'items.*.journal_entry_id' => ['required', 'uuid'],
+            'items.*.line_id' => ['nullable', 'integer', 'min:1'],
             'items.*.carrier' => ['required', 'string', function (string $attribute, mixed $value, \Closure $fail): void {
                 $carrier = is_string($value) ? Carrier::parse($value) : null;
                 if ($carrier === null || $carrier->is(Carrier::SPLIT)) {
@@ -31,16 +33,30 @@ class PurchaseCarrierController extends Controller
         ]);
 
         $targets = [];
+        $seen = [];
         foreach ($validated['items'] as $item) {
-            $targets[(string) $item['journal_entry_id']] = Carrier::parse((string) $item['carrier']);
+            $key = $item['journal_entry_id'].'#'.($item['line_id'] ?? '*');
+            if (isset($seen[$key])) {
+                throw ValidationException::withMessages(['items' => __('app.purchase_carrier_invalid', ['entry' => ''])]);
+            }
+            $seen[$key] = true;
+            $targets[] = [
+                'journal_entry_id' => (string) $item['journal_entry_id'],
+                'line_id' => isset($item['line_id']) ? (int) $item['line_id'] : null,
+                'carrier' => Carrier::parse((string) $item['carrier']),
+            ];
         }
 
         // A person, an asset or an article taken back: that is managing
         // acquisitions, not only allocating.
-        $rows = collect($carriers->purchases($currentOrg->id(), '', '', array_keys($targets)))->keyBy('journal_entry_id');
-        $touchesArticles = collect($targets)->contains(fn (?Carrier $target, string $id) => $target?->is(Carrier::PERSON)
-            || ($rows[$id]['has_assets'] ?? false)
-            || ($rows[$id]['acquisition_id'] ?? null) !== null);
+        $rows = collect($carriers->purchases($currentOrg->id(), '', '', array_values(array_unique(array_column($targets, 'journal_entry_id')))));
+        $touchesArticles = collect($targets)->contains(function (array $target) use ($rows): bool {
+            $concerned = $rows->where('journal_entry_id', $target['journal_entry_id'])
+                ->when($target['line_id'] !== null, fn ($r) => $r->where('transaction_line_id', $target['line_id']));
+
+            return $target['carrier']?->is(Carrier::PERSON) === true
+                || $concerned->contains(fn (array $row) => $row['has_assets'] || $row['acquisition_id'] !== null);
+        });
         if ($touchesArticles) {
             $this->authorize('create', Project::class);
         }

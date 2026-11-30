@@ -3399,6 +3399,7 @@ return [
     'purchase_carrier_invalid' => 'Scelta non valida per :entry.',
     'purchase_carrier_locked_returned' => ':entry ha un reso: modificarlo nell’acquisto.',
     'purchase_carrier_locked_articles' => ':entry ha più articoli: modificarli negli acquisti.',
+    'purchase_carrier_locked_legacy' => ':entry ha un articolo per l\'intera ricevuta. Collegalo prima a una riga negli acquisti.',
     'purchase_carrier_locked_split' => ':entry è suddiviso: modificarlo sulla registrazione.',
     'purchase_carrier_job_on_asset' => ':entry è un’attrezzatura (conto immobilizzazioni) e non può andare a un incarico.',
     'purchase_carrier_note' => 'Creato da «Chi lo sostiene?».',

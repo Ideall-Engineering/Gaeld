@@ -54,7 +54,7 @@ class PurchaseSuggestionTest extends TestCase
     {
         $job = $this->makeProject('P26-01');
         $earlier = $this->purchase('OLD', 'Licence 10/2026', $this->software, '10.00', date: '2026-10-05');
-        $this->carriers()->assign($this->organization->id, [$earlier->id => Carrier::person($this->ben->id)]);
+        $this->carriers()->assign($this->organization->id, [['journal_entry_id' => $earlier->id, 'line_id' => null, 'carrier' => Carrier::person($this->ben->id)]]);
         $this->purchase('HIST', 'Licence 11/2026', $this->software, '10.00', date: '2026-11-05');
         $stored = $this->purchase('STORED', 'Licence 12/2026', $this->software, '10.00', date: '2026-11-06');
         PurchaseSuggestion::create(['organization_id' => $this->organization->id, 'journal_entry_id' => $stored->id, 'cost_center_id' => $job->id, 'reason' => 'Course material', 'author' => 'Claude']);
@@ -119,7 +119,7 @@ class PurchaseSuggestionTest extends TestCase
         $job = $this->makeProject('P26-01');
         $entry = $this->purchase('MAT', 'Material', $this->software, '80.00');
         $decided = $this->purchase('DONE', 'Domain', $this->software, '20.00');
-        $this->carriers()->assign($this->organization->id, [$decided->id => Carrier::general()]);
+        $this->carriers()->assign($this->organization->id, [['journal_entry_id' => $decided->id, 'line_id' => null, 'carrier' => Carrier::general()]]);
         $token = $this->token();
         $url = "/api/v1/acquisitions/unassigned/{$entry->id}/suggestion";
 
@@ -143,7 +143,7 @@ class PurchaseSuggestionTest extends TestCase
         $entry = $this->purchase('MAT', 'Material', $this->software, '80.00');
         PurchaseSuggestion::create(['organization_id' => $this->organization->id, 'journal_entry_id' => $entry->id, 'is_general' => true, 'reason' => 'x']);
 
-        $this->carriers()->assign($this->organization->id, [$entry->id => Carrier::person($this->anna->id)]);
+        $this->carriers()->assign($this->organization->id, [['journal_entry_id' => $entry->id, 'line_id' => null, 'carrier' => Carrier::person($this->anna->id)]]);
 
         $this->assertSame(0, PurchaseSuggestion::query()->count());
     }

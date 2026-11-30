@@ -3395,6 +3395,7 @@ return [
     'purchase_carrier_invalid' => 'Ungültige Zuweisung für :entry.',
     'purchase_carrier_locked_returned' => ':entry hat eine Rückgabe: bitte in der Anschaffung ändern.',
     'purchase_carrier_locked_articles' => ':entry hat mehrere Artikel: bitte in den Anschaffungen ändern.',
+    'purchase_carrier_locked_legacy' => 'Bei :entry hängt ein Artikel am ganzen Beleg. Hänge ihn zuerst in den Anschaffungen an eine Zeile.',
     'purchase_carrier_locked_split' => ':entry ist aufgeteilt: bitte auf der Buchung ändern.',
     'purchase_carrier_job_on_asset' => ':entry ist ein Gerät (Anlagekonto) und kann keinem Auftrag zugewiesen werden.',
     'purchase_carrier_note' => 'Aus «Wer trägt es?» angelegt.',
