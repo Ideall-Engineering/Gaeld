@@ -3397,6 +3397,8 @@ return [
     'purchase_carrier_locked_articles' => ':entry hat mehrere Artikel: bitte in den Anschaffungen ändern.',
     'purchase_carrier_locked_legacy' => 'Bei :entry hängt ein Artikel am ganzen Beleg. Hänge ihn zuerst in den Anschaffungen an eine Zeile.',
     'purchase_line_link_lost' => 'Der Artikel «:article» hängt an einer Zeile, die es nach der Änderung nicht mehr eindeutig gibt. Löse ihn zuerst oder hänge ihn an eine andere Zeile.',
+    'acquisition_line_invalid' => 'Diese Zeile gehört nicht als Einkauf zu diesem Beleg, oder ihr Betrag passt nicht zum Artikel.',
+    'acquisition_line' => 'Zeile',
     'purchase_carrier_locked_split' => ':entry ist aufgeteilt: bitte auf der Buchung ändern.',
     'purchase_carrier_job_on_asset' => ':entry ist ein Gerät (Anlagekonto) und kann keinem Auftrag zugewiesen werden.',
     'purchase_carrier_note' => 'Aus «Wer trägt es?» angelegt.',

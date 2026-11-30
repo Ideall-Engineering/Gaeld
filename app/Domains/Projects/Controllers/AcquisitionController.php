@@ -68,7 +68,7 @@ class AcquisitionController extends Controller
     {
         $overview = app(PurchaseCarrierService::class)->overview($organizationId, $year);
         $suggestions = app(PurchaseSuggestionService::class)->forOpen($organizationId, $year, $overview['open']);
-        $overview['open'] = array_map(fn (array $row) => [...$row, 'suggestion' => $suggestions[$row['journal_entry_id']] ?? null], $overview['open']);
+        $overview['open'] = array_map(fn (array $row) => [...$row, 'suggestion' => $suggestions[(int) $row['transaction_line_id']] ?? null], $overview['open']);
 
         return $overview;
     }

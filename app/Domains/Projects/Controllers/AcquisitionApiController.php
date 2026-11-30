@@ -60,29 +60,31 @@ class AcquisitionApiController extends Controller
     /**
      * List purchases without a decision
      *
-     * Booked purchases of a year on asset (15 to 17) or cost accounts (4, 6)
-     * not put on a job or person, with no acquisition recorded and not set
-     * aside. Record one with journal_entry_id, or set it aside with
-     * POST /acquisitions/skips.
+     * Open purchase lines of a year (spec 015): one row per line on an asset
+     * (15 to 17) or cost account (4, 6) of a paid receipt that has no
+     * carrier yet, with `transaction_line_id`, `line_text`, `lines` (purchase
+     * lines of the receipt) and the suggestion that applies.
      */
-    public function unassigned(Request $request, AcquisitionReceiptCheckService $check, CurrentOrganization $currentOrg): JsonResponse
+    public function unassigned(Request $request, PurchaseCarrierService $carriers, CurrentOrganization $currentOrg): JsonResponse
     {
         $this->authorize('viewAny', Project::class);
 
         $year = (int) $request->validate(['year' => ['required', 'integer', 'between:2000,2100']])['year'];
 
-        $rows = $check->unassigned($currentOrg->id(), $year);
+        $rows = $carriers->overview($currentOrg->id(), $year)['open'];
         $suggestions = app(PurchaseSuggestionService::class)->forOpen($currentOrg->id(), $year, $rows);
 
-        return response()->json(['data' => array_map(fn (array $row) => [...$row, 'suggestion' => $suggestions[$row['journal_entry_id']] ?? null], $rows)]);
+        return response()->json(['data' => array_map(fn (array $row) => [...$row, 'suggestion' => $suggestions[(int) $row['transaction_line_id']] ?? null], $rows)]);
     }
 
     /**
      * Suggest who bears a purchase
      *
-     * Stores, or replaces, the suggestion for one open purchase: `carrier` is
+     * Stores, or replaces, the suggestion for an open purchase: `carrier` is
      * `general`, `job:<id>` or `person:<uuid>`, with a `reason` of up to 200
-     * characters. Nothing is allocated; a person confirms it on the page.
+     * characters. With `line_id` it is for that line only, else for every
+     * open line of the receipt. Nothing is allocated; a person confirms it on
+     * the page.
      */
     public function suggest(Request $request, string $journalEntry, PurchaseCarrierService $carriers, PurchaseSuggestionService $suggestions, CurrentOrganization $currentOrg): JsonResponse
     {
@@ -90,20 +92,25 @@ class AcquisitionApiController extends Controller
         $validated = $request->validate([
             'carrier' => ['required', 'string', 'max:60'],
             'reason' => ['required', 'string', 'min:1', 'max:200'],
+            'line_id' => ['nullable', 'integer', 'min:1'],
         ]);
         $carrier = Carrier::parse($validated['carrier']);
-        $row = collect($carriers->purchases($currentOrg->id(), '', '', [$journalEntry]))->first();
+        $lineId = isset($validated['line_id']) ? (int) $validated['line_id'] : null;
+        $rows = collect($carriers->purchases($currentOrg->id(), '', '', [$journalEntry]))
+            ->when($lineId !== null, fn ($r) => $r->where('transaction_line_id', $lineId));
+        $open = $rows->where('carrier', Carrier::OPEN);
 
-        if ($row === null || $row['carrier'] !== Carrier::OPEN) {
+        if ($open->isEmpty() || ($lineId !== null && $open->count() !== $rows->count())) {
             throw ValidationException::withMessages(['journal_entry' => __('app.purchase_suggestion_not_open')]);
         }
-        if ($carrier === null || ! $suggestions->allows($currentOrg->id(), $row, $carrier)) {
-            throw ValidationException::withMessages(['carrier' => __('app.purchase_carrier_invalid', ['entry' => $row['reference'] ?? ''])]);
+        $name = (string) ($open->first()['reference'] ?? '');
+        if ($carrier === null || ! $open->every(fn (array $row) => $suggestions->allows($currentOrg->id(), $row, $carrier))) {
+            throw ValidationException::withMessages(['carrier' => __('app.purchase_carrier_invalid', ['entry' => $name])]);
         }
 
         $token = $request->user()?->currentAccessToken();
         PurchaseSuggestion::withoutGlobalScopes()->updateOrCreate(
-            ['journal_entry_id' => $row['journal_entry_id']],
+            ['journal_entry_id' => $journalEntry, 'transaction_line_id' => $lineId],
             [
                 'organization_id' => $currentOrg->id(),
                 ...PurchaseSuggestion::columnsFor($carrier),
@@ -112,24 +119,27 @@ class AcquisitionApiController extends Controller
             ],
         );
 
-        return response()->json(['data' => ['journal_entry_id' => $row['journal_entry_id'], 'carrier' => $carrier->value()]]);
+        return response()->json(['data' => ['journal_entry_id' => $journalEntry, 'line_id' => $lineId, 'carrier' => $carrier->value()]]);
     }
 
     /**
      * Remove a suggestion
      *
-     * Removes the stored suggestion of a purchase, if there is one.
+     * Removes the stored suggestion of a purchase (with `line_id`: of that
+     * line), if there is one.
      */
-    public function forget(string $journalEntry, CurrentOrganization $currentOrg): JsonResponse
+    public function forget(Request $request, string $journalEntry, CurrentOrganization $currentOrg): JsonResponse
     {
         $this->authorize('allocate', Project::class);
+        $lineId = $request->validate(['line_id' => ['nullable', 'integer', 'min:1']])['line_id'] ?? null;
         PurchaseSuggestion::withoutGlobalScopes()
             ->where('organization_id', $currentOrg->id())
             ->where('journal_entry_id', $journalEntry)
+            ->where('transaction_line_id', $lineId !== null ? (int) $lineId : null)
             ->get()
             ->each->delete();
 
-        return response()->json(['data' => ['journal_entry_id' => $journalEntry]]);
+        return response()->json(['data' => ['journal_entry_id' => $journalEntry, 'line_id' => $lineId]]);
     }
 
     /**

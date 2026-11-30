@@ -3405,6 +3405,8 @@ return [
     'purchase_carrier_locked_articles' => ':entry a plusieurs articles: veuillez les modifier dans les acquisitions.',
     'purchase_carrier_locked_legacy' => ':entry a un article pour toute la pièce. Attache-le d\'abord à une ligne dans les acquisitions.',
     'purchase_line_link_lost' => 'L\'article «:article» est attaché à une ligne qui n\'est plus clairement identifiable après la modification. Détache-le d\'abord ou attache-le à une autre ligne.',
+    'acquisition_line_invalid' => 'Cette ligne n\'est pas une ligne d\'achat de cette pièce, ou son montant ne correspond pas à l\'article.',
+    'acquisition_line' => 'Ligne',
     'purchase_carrier_locked_split' => ':entry est réparti: veuillez le modifier sur l’écriture.',
     'purchase_carrier_job_on_asset' => ':entry est un équipement (compte d’immobilisation) et ne peut pas aller à un mandat.',
     'purchase_carrier_note' => 'Créé depuis « Qui le porte ? ».',

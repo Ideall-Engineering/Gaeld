@@ -10,9 +10,11 @@ use App\Domains\Projects\Support\Carrier;
 use Illuminate\Support\Collection;
 
 /**
- * Who probably bears an open purchase (spec 014), first valid wins:
+ * Who probably bears an open purchase line (spec 014, per line since spec
+ * 015), first valid wins:
  *
- * 1. a suggestion stored for it, with its reason;
+ * 1. a suggestion stored for the line, else for its whole receipt, with its
+ *    reason;
  * 2. the carrier of the latest decided purchase with the same accounts and
  *    receipt text (numbers and dates aside), this year or the one before;
  * 3. the first or last name of exactly one active person in the text;
@@ -33,8 +35,8 @@ class PurchaseSuggestionService
     ) {}
 
     /**
-     * @param  list<array<string, mixed>>  $open  open purchases (accounts, description, journal_entry_id)
-     * @return array<string, array{carrier: string, label: string, source: string, reason: string|null, author: string|null}> by journal entry id
+     * @param  list<array<string, mixed>>  $open  open purchase lines (accounts, line_text, description, journal_entry_id, transaction_line_id)
+     * @return array<int, array{carrier: string, label: string, source: string, reason: string|null, author: string|null}> by transaction line id
      */
     public function forOpen(string $organizationId, int $year, array $open): array
     {
@@ -44,9 +46,10 @@ class PurchaseSuggestionService
 
         $stored = PurchaseSuggestion::withoutGlobalScopes()
             ->where('organization_id', $organizationId)
-            ->whereIn('journal_entry_id', array_column($open, 'journal_entry_id'))
-            ->get()
-            ->keyBy('journal_entry_id');
+            ->whereIn('journal_entry_id', array_values(array_unique(array_column($open, 'journal_entry_id'))))
+            ->get();
+        $storedLine = $stored->whereNotNull('transaction_line_id')->keyBy('transaction_line_id');
+        $storedWhole = $stored->whereNull('transaction_line_id')->keyBy('journal_entry_id');
         $history = $this->history($organizationId, $year);
         $jobs = Project::withoutGlobalScopes()->where('organization_id', $organizationId)->where('is_active', true)->pluck('id')->map(fn ($id) => (int) $id)->flip();
         $people = $this->present($organizationId);
@@ -69,10 +72,9 @@ class PurchaseSuggestionService
                 Carrier::GENERAL => true,
                 default => false,
             };
-            $text = (string) ($row['description'] ?? '');
-            $own = $stored->get($row['journal_entry_id']);
-            $fromHistory = $history[AllocationSuggestionService::textKey($this->accountsKey($accounts), $text)] ?? null;
-            $named = $this->named($text, $people);
+            $own = $storedLine->get((int) $row['transaction_line_id']) ?? $storedWhole->get($row['journal_entry_id']);
+            $fromHistory = $history[AllocationSuggestionService::textKey($this->accountsKey($accounts), self::textOf($row))] ?? null;
+            $named = $this->named(trim(($row['line_text'] ?? '').' '.($row['description'] ?? '')), $people);
 
             $suggestion = match (true) {
                 $own !== null && $valid($own->carrier()) => [$own->carrier(), 'stored', $own->reason, $own->author],
@@ -82,7 +84,7 @@ class PurchaseSuggestionService
                 default => null,
             };
             if ($suggestion !== null) {
-                $found[$row['journal_entry_id']] = ['carrier' => $suggestion[0]->value(), 'source' => $suggestion[1], 'reason' => $suggestion[2], 'author' => $suggestion[3]];
+                $found[(int) $row['transaction_line_id']] = ['carrier' => $suggestion[0]->value(), 'source' => $suggestion[1], 'reason' => $suggestion[2], 'author' => $suggestion[3]];
             }
         }
 
@@ -119,11 +121,23 @@ class PurchaseSuggestionService
             $carrier = Carrier::parse($row['carrier']);
             if ($carrier !== null && in_array($carrier->type, [Carrier::JOB, Carrier::PERSON, Carrier::GENERAL], true)) {
                 // Rows run by date: the latest decision wins.
-                $history[AllocationSuggestionService::textKey($this->accountsKey($row['accounts']), (string) ($row['description'] ?? ''))] = $carrier;
+                $history[AllocationSuggestionService::textKey($this->accountsKey($row['accounts']), self::textOf($row))] = $carrier;
             }
         }
 
         return $history;
+    }
+
+    /**
+     * The text a line is known by: its own, else its receipt's.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private static function textOf(array $row): string
+    {
+        $own = trim((string) ($row['line_text'] ?? ''));
+
+        return $own !== '' ? $own : (string) ($row['description'] ?? '');
     }
 
     /** @param  list<string>  $accounts */

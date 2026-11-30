@@ -2,6 +2,11 @@
 
 namespace App\Domains\Api\Controllers;
 
+use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Collection;
+use App\Support\Money;
+use App\Domains\Projects\Models\AcquisitionSkip;
+use App\Domains\Accounting\Models\TransactionLine;
 use App\Domains\Accounting\Actions\AmendJournalEntryTextAction;
 use App\Domains\Accounting\Actions\AmendPostedJournalEntryAction;
 use App\Domains\Accounting\Actions\DeletePostedJournalEntryAction;
@@ -227,17 +232,40 @@ class JournalEntryApiController extends Controller
                 if (($validated['document_url'] ?? null) !== null) {
                     $entry->update(['document_url' => $validated['document_url']]);
                 }
-                // A purchase says whether it is an acquisition (2026-11-03).
-                foreach ($validated['acquisitions'] ?? [] as $article) {
-                    $acquisitions->save(null, $currentOrganization->id(), [
-                        ...$article,
+                // A purchase says whether it is an acquisition (2026-11-03),
+                // an article may stand for one line of it (spec 015).
+                $booked = TransactionLine::query()
+                    ->join('accounts', 'accounts.id', '=', 'transaction_lines.account_id')
+                    ->where('transaction_lines.journal_entry_id', $entry->id)
+                    ->orderBy('transaction_lines.id')
+                    ->get(['transaction_lines.id', 'transaction_lines.debit', 'accounts.code'])
+                    ->values();
+                $withArticle = [];
+                foreach ($validated['acquisitions'] ?? [] as $index => $article) {
+                    $line = isset($article['line']) ? $this->purchaseLine($booked, (int) $article['line'], count($validated['lines']), $check, $index) : null;
+                    $saved = $acquisitions->save(null, $currentOrganization->id(), [
+                        ...collect($article)->except('line')->all(),
                         'purchased_on' => $entry->date->toDateString(),
                         'status' => AcquisitionStatus::Delivered->value,
                         'journal_entry_id' => $entry->id,
+                        'transaction_line_id' => $line?->id,
                     ], $article['people']);
+                    if ($line !== null && Money::compare((string) $saved->net_amount, Money::of((string) $line->debit)) !== 0) {
+                        throw ValidationException::withMessages(["acquisitions.{$index}.line" => __('app.acquisition_line_invalid')]);
+                    }
+                    if ($line !== null) {
+                        $withArticle[(int) $line->id] = true;
+                    }
                 }
-                if ($validated['no_acquisition'] ?? false) {
+                if (($validated['no_acquisition'] ?? false) && ($validated['acquisitions'] ?? []) === []) {
                     $check->skip($currentOrganization->id(), [$entry->id]);
+                } elseif ($validated['no_acquisition'] ?? false) {
+                    $allocated = DB::table('line_allocations')->whereIn('transaction_line_id', $booked->pluck('id'))->pluck('transaction_line_id')->map(fn ($id) => (int) $id)->flip();
+                    $booked->filter(fn (TransactionLine $l) => Money::isPositive((string) $l->debit) && $check->isCost((string) $l->code)
+                        && ! isset($allocated[(int) $l->id]) && ! isset($withArticle[(int) $l->id]))
+                        ->each(fn (TransactionLine $l) => AcquisitionSkip::withoutGlobalScopes()->firstOrCreate([
+                            'organization_id' => $currentOrganization->id(), 'journal_entry_id' => $entry->id, 'transaction_line_id' => (int) $l->id,
+                        ]));
                 }
 
                 return $entry;
@@ -255,7 +283,34 @@ class JournalEntryApiController extends Controller
             $this->releaseReservation($reservation, $idempotency);
 
             return $this->domainError($exception);
+        } catch (ValidationException $exception) {
+            $this->releaseReservation($reservation, $idempotency);
+
+            throw $exception;
         }
+    }
+
+    /**
+     * The booked line an article names by its index in the request: a
+     * purchase line (debit on an asset or cost account) not allocated to a
+     * person, else the booking is refused.
+     *
+     * @param  Collection<int, TransactionLine>  $booked
+     *
+     * @throws ValidationException
+     */
+    private function purchaseLine(Collection $booked, int $index, int $requested, AcquisitionReceiptCheckService $check, int $article): TransactionLine
+    {
+        $line = $booked->count() === $requested ? $booked->get($index) : null;
+        $usable = $line !== null
+            && Money::isPositive((string) $line->debit)
+            && ($check->isAsset((string) $line->code) || $check->isCost((string) $line->code))
+            && ! DB::table('line_allocations')->where('transaction_line_id', $line->id)->whereNotNull('employee_id')->exists();
+        if (! $usable) {
+            throw ValidationException::withMessages(["acquisitions.{$article}.line" => __('app.acquisition_line_invalid')]);
+        }
+
+        return $line;
     }
 
     /**

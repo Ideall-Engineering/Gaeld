@@ -90,7 +90,7 @@ class StoreJournalEntryApiRequest extends FormRequest
             if ($currentOrganization->isBound() && ProjectsModule::enabledFor($currentOrganization->get())) {
                 $rules['lines.*.allocations'] = ['prohibited'];
                 if ($this->isMethod('POST')) {
-                    $rules = [...$rules, ...self::acquisitionRules($organizationId)];
+                    $rules = [...$rules, ...self::acquisitionRules($organizationId, shorthand: true)];
                 }
             }
 
@@ -111,7 +111,7 @@ class StoreJournalEntryApiRequest extends FormRequest
         $rules['lines.*.vat_figure'] = ['nullable', 'string', Rule::in(self::DEDUCTION_FIGURES)];
 
         if ($currentOrganization->isBound() && ProjectsModule::enabledFor($currentOrganization->get()) && $this->isMethod('POST')) {
-            $rules = [...$rules, ...self::acquisitionRules($organizationId)];
+            $rules = [...$rules, ...self::acquisitionRules($organizationId, shorthand: false)];
         }
 
         if ($currentOrganization->isBound() && ProjectsModule::enabledFor($currentOrganization->get())) {
@@ -128,15 +128,20 @@ class StoreJournalEntryApiRequest extends FormRequest
 
     /**
      * A purchase says with its booking whether it is an acquisition: the
-     * articles bought for people, or no_acquisition for general costs.
+     * articles bought for people, or no_acquisition for general costs. An
+     * article may name the line it stands for (spec 015: `line`, its index in
+     * the request), only in the explicit form where request lines are the
+     * booked lines; no_acquisition next to articles then means the cost lines
+     * without an allocation or an article are general.
      *
      * @return array<string, mixed>
      */
-    private static function acquisitionRules(string $organizationId): array
+    private static function acquisitionRules(string $organizationId, bool $shorthand): array
     {
         return [
             'no_acquisition' => ['sometimes', 'boolean'],
-            'acquisitions' => ['sometimes', 'array', 'min:1', 'max:50', 'prohibited_if:no_acquisition,true'],
+            'acquisitions' => ['sometimes', 'array', 'min:1', 'max:50'],
+            'acquisitions.*.line' => $shorthand ? ['prohibited'] : ['sometimes', 'integer', 'min:0', 'max:99'],
             'acquisitions.*.item' => ['required', 'string', 'max:255'],
             'acquisitions.*.category' => ['nullable', 'string', 'max:60'],
             'acquisitions.*.supplier' => ['nullable', 'string', 'max:120'],

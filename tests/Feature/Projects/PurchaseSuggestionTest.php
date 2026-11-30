@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\Projects;
 
+use App\Domains\Accounting\DTOs\JournalLineData;
 use App\Domains\Accounting\Enums\AccountType;
+use App\Domains\Accounting\Models\TransactionLine;
 use App\Domains\Api\Enums\TokenType;
 use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\Models\Acquisition;
@@ -138,6 +140,27 @@ class PurchaseSuggestionTest extends TestCase
         $this->withToken($token)->deleteJson($url)->assertOk();
     }
 
+    public function test_a_suggestion_for_one_line(): void
+    {
+        $job = $this->makeProject('P26-01');
+        $entry = $this->book('TWO', 'Order', [
+            new JournalLineData(accountId: (string) $this->software->id, debit: '30.00', credit: '0', description: 'Course licence'),
+            new JournalLineData(accountId: (string) $this->software->id, debit: '20.00', credit: '0', description: 'Domain'),
+            $this->line($this->bank, '0', '50.00'),
+        ]);
+        $lines = TransactionLine::query()->where('journal_entry_id', $entry->id)->where('account_id', $this->software->id)->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $token = $this->token();
+
+        $this->withToken($token)->putJson("/api/v1/acquisitions/unassigned/{$entry->id}/suggestion", ['carrier' => 'job:'.$job->id, 'reason' => 'For the course', 'line_id' => $lines[0]])->assertOk();
+
+        $rows = collect($this->withToken($token)->getJson('/api/v1/acquisitions/unassigned?year=2026')->assertOk()->json('data'))->keyBy('transaction_line_id');
+        $this->assertSame(['job:'.$job->id, 'stored'], [$rows[$lines[0]]['suggestion']['carrier'], $rows[$lines[0]]['suggestion']['source']]);
+        $this->assertSame(['general', 'block'], [$rows[$lines[1]]['suggestion']['carrier'], $rows[$lines[1]]['suggestion']['source']]);
+
+        $this->carriers()->assign($this->organization->id, [['journal_entry_id' => $entry->id, 'line_id' => $lines[0], 'carrier' => Carrier::job($job->id)]]);
+        $this->assertSame(0, PurchaseSuggestion::query()->count());
+    }
+
     public function test_a_decision_removes_the_stored_suggestion(): void
     {
         $entry = $this->purchase('MAT', 'Material', $this->software, '80.00');
@@ -153,9 +176,9 @@ class PurchaseSuggestionTest extends TestCase
     {
         $open = app(PurchaseCarrierService::class)->overview($this->organization->id, 2026)['open'];
         $found = app(PurchaseSuggestionService::class)->forOpen($this->organization->id, 2026, $open);
-        $references = array_column($open, 'reference', 'journal_entry_id');
+        $references = array_column($open, 'reference', 'transaction_line_id');
 
-        return collect($found)->mapWithKeys(fn (array $s, string $id) => [$references[$id] => $s])->all();
+        return collect($found)->mapWithKeys(fn (array $s, int $line) => [$references[$line] => $s])->all();
     }
 
     private function carriers(): PurchaseCarrierService
