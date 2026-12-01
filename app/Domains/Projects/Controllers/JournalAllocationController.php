@@ -9,6 +9,7 @@ use App\Domains\Organizations\Services\CurrentOrganization;
 use App\Domains\Projects\DTOs\LineAllocationData;
 use App\Domains\Projects\Enums\AllocationSource;
 use App\Domains\Projects\Exceptions\InvalidAllocationException;
+use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\LineAllocation;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Services\LineAllocationService;
@@ -28,6 +29,33 @@ use Illuminate\Validation\Rule;
 class JournalAllocationController extends Controller
 {
     use AnswersApiCalls;
+
+    /**
+     * What the dialog "change allocation" needs beyond the entry: the lines
+     * that count for jobs and people, and the articles that decide who bears
+     * the receipt.
+     */
+    public function show(JournalEntry $journalEntry): JsonResponse
+    {
+        $this->authorize('view', $journalEntry);
+        $this->authorize('allocate', Project::class);
+
+        return response()->json(['data' => [
+            'counted' => TransactionLine::query()
+                ->where('journal_entry_id', $journalEntry->id)
+                ->whereHas('account', fn ($q) => $q->whereIn('type', LineAllocationService::COUNTED_TYPES))
+                ->orderBy('id')
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all(),
+            'articles' => Acquisition::query()
+                ->where('journal_entry_id', $journalEntry->id)
+                ->orderBy('id')
+                ->pluck('item')
+                ->all(),
+            'acquisitions_url' => '/projects/acquisitions?year='.$journalEntry->date->year,
+        ]]);
+    }
 
     public function update(
         Request $request,

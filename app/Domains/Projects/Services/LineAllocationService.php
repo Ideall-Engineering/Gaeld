@@ -3,6 +3,7 @@
 namespace App\Domains\Projects\Services;
 
 use App\Domains\Accounting\DTOs\JournalLineData;
+use App\Domains\Accounting\Enums\AccountType;
 use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Accounting\Models\TransactionLine;
 use App\Domains\Payroll\Models\Employee;
@@ -26,6 +27,9 @@ use Illuminate\Support\Facades\DB;
  */
 class LineAllocationService
 {
+    /** The account types whose lines jobs and people are read from. */
+    public const COUNTED_TYPES = [AccountType::Revenue->value, AccountType::Expense->value];
+
     /**
      * Check that the allocations of one line are well formed and belong to
      * the organization. Whether a project is still active is a question for
@@ -145,6 +149,15 @@ class LineAllocationService
             if (! in_array((int) $lineId, $lineIds, true)) {
                 throw new InvalidAllocationException(__('app.allocation_unknown_line'));
             }
+        }
+
+        // Only revenue and expense lines are read for jobs and people; an
+        // allocation elsewhere (bank, VAT, fixed assets) would count nowhere.
+        // Taking one away stays possible.
+        $allocated = array_keys(array_filter($byLineId, fn (array $allocations) => $allocations !== []));
+        if ($allocated !== [] && TransactionLine::query()->whereIn('id', $allocated)
+            ->whereDoesntHave('account', fn ($q) => $q->whereIn('type', self::COUNTED_TYPES))->exists()) {
+            throw new InvalidAllocationException(__('app.allocation_line_not_counted'));
         }
 
         DB::transaction(function () use ($entry, $byLineId, $source, $userId): void {

@@ -32,7 +32,6 @@ use App\Domains\Projects\Models\InvoiceProject;
 use App\Domains\Projects\Models\LineAllocation;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Services\InvoiceProjectService;
-use App\Domains\Projects\Services\LineAllocationService;
 use App\Domains\Projects\Services\ProjectOverviewService;
 use App\Support\Money;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -195,9 +194,9 @@ class InvoiceProjectTest extends TestCase
             reference: null,
         ));
         $bankLine = TransactionLine::query()->where('journal_entry_id', $payment->journal_entry_id)->where('account_id', $this->bankAccount->id)->sole();
-        app(LineAllocationService::class)->replaceForEntry(JournalEntry::findOrFail($payment->journal_entry_id), [
-            $bankLine->id => [new LineAllocationData(projectId: $this->website->id, employeeId: null)],
-        ], AllocationSource::Manual);
+        // A payment has no line that counts for jobs; an allocation from
+        // before that rule still follows its line.
+        LineAllocation::create(['organization_id' => $this->organization->id, 'transaction_line_id' => $bankLine->id, 'cost_center_id' => $this->website->id, 'share' => '100', 'source' => AllocationSource::Manual]);
 
         $updated = app(UpdatePaymentDateAction::class)->execute($invoice, $payment, '2026-04-15');
 
