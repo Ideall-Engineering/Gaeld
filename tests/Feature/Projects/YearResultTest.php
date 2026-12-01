@@ -8,6 +8,7 @@ use App\Domains\Accounting\Enums\AccountType;
 use App\Domains\Accounting\Models\Account;
 use App\Domains\Accounting\Services\LedgerService;
 use App\Domains\Banking\Models\BankAccount;
+use App\Domains\Payroll\Models\DeductionRate;
 use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\Enums\ProjectStatus;
 use App\Domains\Projects\Models\Acquisition;
@@ -108,6 +109,47 @@ class YearResultTest extends TestCase
         // Anna bears 1000, the result counts 999: the franc stays in the books.
         $this->assertSame('1.00', $result['inventory']);
         $this->assertSame('1.00', $result['profit_after']);
+    }
+
+    public function test_the_play_is_split_into_contributions_gross_and_net_without_the_pension(): void
+    {
+        $this->workedExample();
+        $rate = fn (string $code, string $type, ?string $rate, ?string $amount = null, ?string $employee = null) => DeductionRate::create([
+            'organization_id' => $this->organization->id, 'name' => $code, 'code' => $code, 'type' => $type,
+            'rate' => $rate, 'amount' => $amount, 'employee_id' => $employee, 'is_active' => true,
+        ]);
+        $rate('avs_employer', 'employer', '9.0000');
+        // Anna's own rate wins over the organization's of the same code.
+        $rate('avs_employer', 'employer', '5.3000', null, $this->anna->id);
+        $rate('fak_employer', 'employer', '3.8985');
+        $rate('avs_employee', 'employee', '5.3000');
+        $rate('aanp_employee', 'employee', '3.1195');
+        // The pension stays out, as a fixed amount or as a percentage.
+        $rate('lpp_employer', 'employer', null, '19.35', $this->anna->id);
+        $rate('lpp_employee', 'employee', '7.0000');
+
+        $anna = collect(app(SteeringService::class)->forYear($this->organization->id, 2026)['people'])->firstWhere('employee_id', $this->anna->id);
+
+        // 11000 cost: 11000 / 1.091985 gross, 8.4195 % off for the net.
+        $this->assertSame('11000.00', $anna['play']);
+        $this->assertSame([
+            'employer_rate' => '9.1985',
+            'employer' => '926.60',
+            'gross' => '10073.40',
+            'employee_rate' => '8.4195',
+            'employee' => '848.13',
+            'net' => '9225.27',
+        ], $anna['payout']);
+    }
+
+    public function test_a_play_of_nothing_has_no_payout(): void
+    {
+        SteeringItem::create(['organization_id' => $this->organization->id, 'year' => 2026, 'employee_id' => $this->anna->id, 'label' => 'Salary', 'amount' => '500.00']);
+
+        $anna = collect(app(SteeringService::class)->forYear($this->organization->id, 2026)['people'])->firstWhere('employee_id', $this->anna->id);
+
+        $this->assertSame('-500.00', $anna['play']);
+        $this->assertNull($anna['payout']);
     }
 
     public function test_a_past_year_has_no_bank_outlook_and_the_inner_call_no_year_result(): void

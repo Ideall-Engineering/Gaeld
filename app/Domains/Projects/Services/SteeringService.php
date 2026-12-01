@@ -8,6 +8,7 @@ use App\Domains\Invoicing\Enums\InvoiceStatus;
 use App\Domains\Invoicing\Enums\InvoiceType;
 use App\Domains\Invoicing\Models\Invoice;
 use App\Domains\Invoicing\Services\InstallmentPlanService;
+use App\Domains\Payroll\Models\DeductionRate;
 use App\Domains\Payroll\Models\Employee;
 use App\Domains\Payroll\Models\SalarySlip;
 use App\Domains\Projects\Enums\ProjectKind;
@@ -369,6 +370,7 @@ class SteeringService
             ->get();
         $acquired = $this->acquisitions->chargesByPerson($organizationId, $from, $to);
         $salaries = $this->bookedSalaries($organizationId, $year);
+        $payrollRates = $this->payrollRates($organizationId);
 
         $rows = [];
         foreach ($people as $person) {
@@ -414,6 +416,8 @@ class SteeringService
                 'drawn' => $drawn,
                 'booked_salary' => $salaries[$id] ?? '0.00',
                 'play' => $play,
+                // What the play comes to once paid out as a bonus.
+                'payout' => self::payout($play, $payrollRates($id)),
                 // Shown, not counted: open and quoted jobs, and later years.
                 'prospects' => $prospects[$id],
                 'later' => $later[$id],
@@ -465,6 +469,74 @@ class SteeringService
             'year_result' => $expected === null ? null : $this->yearResults->forYear($organizationId, $year, $open, $expected, $totals['play'], $outlook, $totals['acquisitions']),
             'done_without_revenue' => $this->doneWithoutRevenue($organizationId, $projects, $byId),
             'totals' => $totals,
+        ];
+    }
+
+    /**
+     * The percentage contributions a bonus of each person carries, by
+     * employer and employee: the organization's rates with the person's own
+     * of the same code instead. The pension stays out, a fixed amount or a
+     * percentage alike: the insured salary follows the fixed salary.
+     *
+     * @return \Closure(string): array{employer: string, employee: string}
+     */
+    private function payrollRates(string $organizationId): \Closure
+    {
+        $rates = DeductionRate::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->where('is_active', true)
+            ->whereNotNull('rate')
+            ->whereNull('amount')
+            ->where('code', 'not like', 'lpp\\_%')
+            ->orderByRaw('employee_id IS NOT NULL')
+            ->get(['employee_id', 'code', 'type', 'rate']);
+
+        return function (string $employeeId) use ($rates): array {
+            $byCode = [];
+            foreach ($rates as $rate) {
+                if ($rate->employee_id === null || $rate->employee_id === $employeeId) {
+                    $byCode[$rate->code] = $rate;
+                }
+            }
+            $sums = ['employer' => '0', 'employee' => '0'];
+            foreach ($byCode as $rate) {
+                $type = $rate->type === 'employer' ? 'employer' : 'employee';
+                /** @var numeric-string $sum */
+                $sum = $sums[$type];
+                /** @var numeric-string $add */
+                $add = (string) $rate->rate;
+                $sums[$type] = bcadd($sum, $add, 4);
+            }
+
+            return $sums;
+        };
+    }
+
+    /**
+     * A play split into the employer's contributions, the gross bonus, the
+     * employee's deductions and what reaches the account; nothing while
+     * there is no play.
+     *
+     * @param  array{employer: string, employee: string}  $rates  percentages
+     * @return array{employer_rate: string, employer: string, gross: string, employee_rate: string, employee: string, net: string}|null
+     */
+    public static function payout(string $play, array $rates): ?array
+    {
+        if (! Money::isPositive($play)) {
+            return null;
+        }
+        /** @var numeric-string $employerRate */
+        $employerRate = $rates['employer'];
+        $gross = Money::divideRounded(Money::multiply($play, '100'), bcadd('100', $employerRate, 4));
+        $employee = Money::percentage($gross, $rates['employee']);
+
+        return [
+            'employer_rate' => $rates['employer'],
+            'employer' => Money::subtract($play, $gross),
+            'gross' => $gross,
+            'employee_rate' => $rates['employee'],
+            'employee' => $employee,
+            'net' => Money::subtract($gross, $employee),
         ];
     }
 

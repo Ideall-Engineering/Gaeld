@@ -454,6 +454,24 @@ function removeItem(item) {
                       </table>
                     </td>
                   </tr>
+                  <template v-if="person.payout">
+                    <tr class="text-xs text-[hsl(var(--muted-foreground))]">
+                      <td class="py-0.5 pl-5">{{ t('steering_payout_employer', { rate: Number(person.payout.employer_rate).toFixed(2) }) }}</td>
+                      <td class="py-0.5 text-right tabular-nums">{{ formatCurrency(-person.payout.employer) }}</td>
+                    </tr>
+                    <tr class="text-xs">
+                      <td class="py-0.5 pl-5 font-medium">{{ t('steering_payout_gross') }}</td>
+                      <td class="py-0.5 text-right font-medium tabular-nums">{{ formatCurrency(person.payout.gross) }}</td>
+                    </tr>
+                    <tr class="text-xs text-[hsl(var(--muted-foreground))]">
+                      <td class="py-0.5 pl-5">{{ t('steering_payout_employee', { rate: Number(person.payout.employee_rate).toFixed(2) }) }}</td>
+                      <td class="py-0.5 text-right tabular-nums">{{ formatCurrency(-person.payout.employee) }}</td>
+                    </tr>
+                    <tr class="text-xs">
+                      <td class="py-0.5 pl-5 font-medium">{{ t('steering_payout_net') }}</td>
+                      <td class="py-0.5 text-right font-medium tabular-nums">{{ formatCurrency(person.payout.net) }}</td>
+                    </tr>
+                  </template>
                   <template v-for="aside in [{ key: 'prospects', jobs: person.prospect_jobs }, { key: 'later', jobs: person.later_jobs }]" :key="aside.key">
                     <tr v-if="aside.jobs?.length" class="text-xs text-[hsl(var(--muted-foreground))]">
                       <td class="py-1">
