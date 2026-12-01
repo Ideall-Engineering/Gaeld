@@ -1477,7 +1477,7 @@ return [
     'start_date' => 'Date d\'entrée',
     'gross_salary' => 'Salaire brut',
     'has_thirteenth_salary' => '13e salaire',
-    'has_thirteenth_salary_desc' => 'Verser un salaire mensuel supplémentaire en décembre.',
+    'has_thirteenth_salary_desc' => 'Verser un salaire mensuel supplémentaire en décembre ; qui entre en cours d\'année le reçoit au prorata.',
     'base_salary' => 'Salaire de base',
     'download_salary_certificate' => 'Télécharger le certificat de salaire (:year)',
     'fiscal_year_change_warning' => 'Le changement du début d’exercice s’appliquera uniquement au prochain exercice. Les périodes existantes et les écritures comptabilisées ne seront pas modifiées.',

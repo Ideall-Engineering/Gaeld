@@ -1445,7 +1445,7 @@ return [
     'start_date' => 'Data di inizio',
     'gross_salary' => 'Salario lordo',
     'has_thirteenth_salary' => '13a mensilità',
-    'has_thirteenth_salary_desc' => 'Pagare una mensilità aggiuntiva a dicembre.',
+    'has_thirteenth_salary_desc' => 'Versare uno stipendio mensile aggiuntivo a dicembre; chi entra nel corso dell\'anno lo riceve pro rata.',
     'base_salary' => 'Salario base',
     'download_salary_certificate' => 'Scarica il certificato salariale (:year)',
     'fiscal_year_change_warning' => 'La modifica dell’inizio dell’esercizio si applica solo al prossimo esercizio. I periodi esistenti e le registrazioni contabilizzate non verranno modificati.',

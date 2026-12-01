@@ -1560,7 +1560,7 @@ return [
     'start_date' => 'Start Date',
     'gross_salary' => 'Gross Salary',
     'has_thirteenth_salary' => '13th salary',
-    'has_thirteenth_salary_desc' => 'Pay an additional monthly salary in December.',
+    'has_thirteenth_salary_desc' => 'Pay an additional monthly salary in December; whoever joins during the year receives it pro rata.',
     'base_salary' => 'Base salary',
     'download_salary_certificate' => 'Download salary certificate (:year)',
     'fiscal_year_change_warning' => 'Changing the fiscal year start applies to the next fiscal year only. Existing periods and posted entries will not be changed.',

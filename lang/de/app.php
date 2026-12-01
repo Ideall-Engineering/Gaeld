@@ -1482,7 +1482,7 @@ return [
     'start_date' => 'Eintrittsdatum',
     'gross_salary' => 'Bruttolohn',
     'has_thirteenth_salary' => '13. Monatslohn',
-    'has_thirteenth_salary_desc' => 'Im Dezember einen zusätzlichen Monatslohn auszahlen.',
+    'has_thirteenth_salary_desc' => 'Im Dezember einen zusätzlichen Monatslohn auszahlen; wer im Lauf des Jahres eintritt, erhält ihn anteilig.',
     'base_salary' => 'Grundlohn',
     'download_salary_certificate' => 'Lohnzertifikat herunterladen (:year)',
     'fiscal_year_change_warning' => 'Die Änderung des Geschäftsjahresbeginns gilt nur für das nächste Geschäftsjahr. Bestehende Perioden und gebuchte Einträge werden nicht geändert.',
