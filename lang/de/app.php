@@ -3313,6 +3313,8 @@ return [
     'steering_year_profit_after' => 'Erwarteter Jahresgewinn nach Leistungslohn',
     'steering_year_profit_after_minus' => 'Der Spielraum ist grösser als der erwartete Gewinn: Kosten, die keine Person trägt, oder Löhne, die mehr kosten als die Planposten.',
     'steering_year_profit_after_plus' => 'Dieser Teil des Gewinns steht keiner Person als Spielraum zu.',
+    'steering_year_inventory_rest' => 'davon Inventar, das die Personen schon tragen und das noch als Wert in der Buchhaltung steht (nach der Sofortabschreibung je Gerät CHF 1).',
+    'steering_year_inventory_unborne' => 'davon Anschaffungen, die keine Person trägt.',
     'steering_year_equity_end' => 'Erwartetes Eigenkapital am 31.12.',
     'steering_year_bank_end_after' => 'Bankstand 31.12. nach Auszahlung des Leistungslohns',
     'steering_expected_undated' => 'Ohne Datum',

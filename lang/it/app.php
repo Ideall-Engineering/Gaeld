@@ -3317,6 +3317,8 @@ return [
     'steering_year_profit_after' => 'Utile annuo previsto dopo il salario a prestazione',
     'steering_year_profit_after_minus' => 'Il margine supera l’utile previsto: costi che nessuno porta, o salari che costano più delle voci del piano.',
     'steering_year_profit_after_plus' => 'Questa parte dell’utile non spetta a nessuno come margine.',
+    'steering_year_inventory_rest' => 'di cui l\'inventario che le persone sostengono già e che la contabilità tiene ancora come valore (dopo l\'ammortamento immediato CHF 1 per apparecchio).',
+    'steering_year_inventory_unborne' => 'di cui acquisti che nessuna persona sostiene.',
     'steering_year_equity_end' => 'Capitale proprio previsto al 31.12.',
     'steering_year_bank_end_after' => 'Saldo bancario al 31.12. dopo il versamento del salario a prestazione',
     'steering_expected_undated' => 'Senza data',

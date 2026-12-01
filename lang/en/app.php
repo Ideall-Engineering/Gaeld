@@ -3375,6 +3375,8 @@ return [
     'steering_year_profit_after' => 'Expected profit of the year after performance pay',
     'steering_year_profit_after_minus' => 'The play is larger than the expected profit: costs no person bears, or salaries that cost more than the plan items.',
     'steering_year_profit_after_plus' => 'This part of the profit belongs to no person as play.',
+    'steering_year_inventory_rest' => 'of which inventory the people bear already and the books still hold as a value (after the immediate write-off CHF 1 per device).',
+    'steering_year_inventory_unborne' => 'of which acquisitions no person bears.',
     'steering_year_equity_end' => 'Expected equity on 31.12.',
     'steering_year_bank_end_after' => 'Bank balance 31.12. after paying the performance pay',
     'steering_expected_undated' => 'Undated',

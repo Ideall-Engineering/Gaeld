@@ -462,7 +462,7 @@ class SteeringService
             'outlook' => $outlook,
             // The whole year: opening, booked, expected, and what is left
             // after the performance pay. Not for the inner call.
-            'year_result' => $expected === null ? null : $this->yearResults->forYear($organizationId, $year, $open, $expected, $totals['play'], $outlook),
+            'year_result' => $expected === null ? null : $this->yearResults->forYear($organizationId, $year, $open, $expected, $totals['play'], $outlook, $totals['acquisitions']),
             'done_without_revenue' => $this->doneWithoutRevenue($organizationId, $projects, $byId),
             'totals' => $totals,
         ];

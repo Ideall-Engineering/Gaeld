@@ -10,6 +10,7 @@ use App\Domains\Accounting\Services\LedgerService;
 use App\Domains\Banking\Models\BankAccount;
 use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\Enums\ProjectStatus;
+use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\PlannedExpense;
 use App\Domains\Projects\Models\ProjectShare;
 use App\Domains\Projects\Models\SteeringItem;
@@ -80,11 +81,33 @@ class YearResultTest extends TestCase
             'play' => '11000.00',
             // The 4000 of costs nobody bears and the 1000 still planned.
             'profit_after' => '-3000.00',
+            // No acquisitions.
+            'inventory' => '0.00',
             'equity_end' => '2000.00',
             // Today 11000, the job brings 3000, the premium costs 1000.
             'bank_end' => '13000.00',
             'bank_end_after' => '2000.00',
         ], $result);
+    }
+
+    public function test_inventory_people_bear_but_the_books_keep_at_its_rest_is_named(): void
+    {
+        $equipment = $this->makeAccount('1500', 'Equipment', AccountType::Asset);
+        $writeOff = $this->makeAccount('6820', 'Immediate write-off', AccountType::Expense);
+        $purchase = $this->postSimpleEntry('2026-10-01', 'DEVICE', '1000.00', $equipment, $this->bank);
+        $article = Acquisition::create([
+            'organization_id' => $this->organization->id, 'item' => 'Device', 'purchased_on' => '2026-10-01', 'quantity' => 1,
+            'unit_price' => '1000.00', 'gross_amount' => '1000.00', 'net_amount' => '1000.00', 'journal_entry_id' => $purchase->id,
+        ]);
+        $article->people()->sync([$this->anna->id => ['share' => '100']]);
+        // Written off down to CHF 1 at the end of the year.
+        $this->postSimpleEntry('2026-12-31', 'WRITE-OFF', '999.00', $writeOff, $equipment);
+
+        $result = app(SteeringService::class)->forYear($this->organization->id, 2026)['year_result'];
+
+        // Anna bears 1000, the result counts 999: the franc stays in the books.
+        $this->assertSame('1.00', $result['inventory']);
+        $this->assertSame('1.00', $result['profit_after']);
     }
 
     public function test_a_past_year_has_no_bank_outlook_and_the_inner_call_no_year_result(): void

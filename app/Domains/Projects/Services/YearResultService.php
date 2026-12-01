@@ -23,16 +23,18 @@ class YearResultService
     public function __construct(
         private LedgerQueryService $ledger,
         private ExpectedExpensesService $expected,
+        private AllocationCoverageService $coverage,
     ) {}
 
     /**
      * @param  array<int, array<string, mixed>>  $openPayments  payments of the year not invoiced yet
      * @param  array<string, mixed>  $expected  result of ExpectedExpensesService::forYear()
      * @param  string  $play  what is left to all people together
+     * @param  string  $acquisitionsCharged  what the acquisitions of the year charge the people
      * @param  array{bank_today: string, months: list<array<string, mixed>>}|null  $outlook
      * @return array<string, string|null>
      */
-    public function forYear(string $organizationId, int $year, array $openPayments, array $expected, string $play, ?array $outlook): array
+    public function forYear(string $organizationId, int $year, array $openPayments, array $expected, string $play, ?array $outlook, string $acquisitionsCharged = '0.00'): array
     {
         $booked = $this->ledger->periodTotals($organizationId, "{$year}-01-01", "{$year}-12-31");
         $bookedResult = Money::subtract($booked['revenue'], $booked['expenses']);
@@ -66,9 +68,27 @@ class YearResultService
             'profit_before' => $before,
             'play' => $play,
             'profit_after' => $after,
+            // Part of it: what the people bear for acquisitions less what
+            // the result counts of them. Mostly the franc an immediate
+            // write-off leaves in the books for each article; negative when
+            // an acquisition is a cost that no person bears.
+            'inventory' => Money::subtract($acquisitionsCharged, $this->acquisitionCost($organizationId, $year)),
             'equity_end' => Money::add($openingEquity, $after),
             'bank_end' => $bankEnd,
             'bank_end_after' => $bankEnd === null ? null : Money::subtract($bankEnd, $play),
         ];
+    }
+
+    /**
+     * What the result counts of the acquisitions of a year: the costs of
+     * their receipts and the write-offs of fixed assets outside every cost
+     * block, as the coverage check sorts them.
+     */
+    private function acquisitionCost(string $organizationId, int $year): string
+    {
+        return $this->coverage->lines($organizationId, $year)
+            ->where('category', AllocationCoverageService::ACQUISITION)
+            // As a cost: a credit (a return) lowers it.
+            ->reduce(fn (string $sum, \stdClass $line) => Money::add($sum, Money::subtract((string) $line->debit, (string) $line->credit)), '0.00');
     }
 }

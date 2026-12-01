@@ -3321,6 +3321,8 @@ return [
     'steering_year_profit_after' => 'Bénéfice annuel attendu après salaire à la performance',
     'steering_year_profit_after_minus' => 'La marge dépasse le bénéfice attendu: des coûts que personne ne porte, ou des salaires qui coûtent plus que les postes du plan.',
     'steering_year_profit_after_plus' => 'Cette part du bénéfice ne revient à personne comme marge.',
+    'steering_year_inventory_rest' => 'dont l\'inventaire que les personnes supportent déjà et que la comptabilité garde encore comme valeur (après l\'amortissement immédiat CHF 1 par appareil).',
+    'steering_year_inventory_unborne' => 'dont des acquisitions qu\'aucune personne ne supporte.',
     'steering_year_equity_end' => 'Fonds propres attendus au 31.12.',
     'steering_year_bank_end_after' => 'Solde bancaire au 31.12. après versement du salaire à la performance',
     'steering_expected_undated' => 'Sans date',

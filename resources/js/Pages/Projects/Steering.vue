@@ -538,6 +538,10 @@ function removeItem(item) {
                 <tr v-if="num(yearResult.profit_after) !== 0" class="text-xs text-[hsl(var(--muted-foreground))]">
                   <td class="pb-1" colspan="2">{{ t(num(yearResult.profit_after) < 0 ? 'steering_year_profit_after_minus' : 'steering_year_profit_after_plus') }}</td>
                 </tr>
+                <tr v-if="num(yearResult.inventory) !== 0" class="text-xs text-[hsl(var(--muted-foreground))]">
+                  <td class="pb-1">{{ t(num(yearResult.inventory) > 0 ? 'steering_year_inventory_rest' : 'steering_year_inventory_unborne') }}</td>
+                  <td class="pb-1 text-right tabular-nums">{{ formatCurrency(yearResult.inventory) }}</td>
+                </tr>
                 <tr class="text-[hsl(var(--muted-foreground))]">
                   <td class="pb-1 pt-3">{{ t('steering_year_equity_end') }}</td>
                   <td class="pb-1 pt-3 text-right tabular-nums">{{ formatCurrency(yearResult.equity_end) }}</td>
