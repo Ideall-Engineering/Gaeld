@@ -3,6 +3,7 @@
 namespace App\Domains\Invoicing\Models;
 
 use App\Domains\Accounting\Models\JournalEntry;
+use App\Domains\Accounting\Services\SupportingDocumentPreservation;
 use App\Domains\Contacts\Models\Contact;
 use App\Domains\Contacts\Models\ContactPerson;
 use App\Domains\Invoicing\Enums\InvoiceStatus;
@@ -33,6 +34,8 @@ use Laravel\Scout\Searchable;
  * Swiss QR payment data, reminder history, and links to the accounting
  * journal entry created on posting.
  *
+ * @property string|null $external_source
+ * @property string|null $external_id
  * @property string $id
  * @property string|null $number
  * @property InvoiceStatus $status
@@ -51,6 +54,9 @@ use Laravel\Scout\Searchable;
  * @property string|null $delivery_note
  * @property string|null $intro_text
  * @property-read ContactPerson|null $contactPerson
+ * @property string|null $customer_reference
+ * @property string|null $purchase_order_reference
+ * @property string|null $delivery_reference
  * @property string|null $qr_reference
  * @property string|null $qr_type
  * @property string|null $qr_iban
@@ -84,6 +90,8 @@ class Invoice extends Model
     ];
 
     protected $fillable = [
+        'external_source',
+        'external_id',
         'organization_id',
         'customer_id',
         'customer_snapshot',
@@ -104,6 +112,9 @@ class Invoice extends Model
         'payment_terms',
         'delivery_note',
         'intro_text',
+        'customer_reference',
+        'purchase_order_reference',
+        'delivery_reference',
         'qr_reference',
         'qr_type',
         'qr_iban',
@@ -124,6 +135,17 @@ class Invoice extends Model
                 app(InvoiceJobStatusService::class)->statusChanged($invoice, $invoice->getOriginal('status'));
             }
         });
+        static::saved(function (self $invoice): void {
+            if ($invoice->wasChanged('justificatif_path') || $invoice->wasRecentlyCreated) {
+                app(SupportingDocumentPreservation::class)->preserve($invoice, 'justificatif_path', 'supporting_invoice');
+            }
+        });
+        static::updating(function (self $invoice): void {
+            if ($invoice->isDirty('justificatif_path')) {
+                app(SupportingDocumentPreservation::class)->preserve($invoice, 'justificatif_path', 'supporting_invoice', true);
+            }
+        });
+        static::deleting(fn (self $invoice) => app(SupportingDocumentPreservation::class)->preserve($invoice, 'justificatif_path', 'supporting_invoice', true));
     }
 
     protected function casts(): array

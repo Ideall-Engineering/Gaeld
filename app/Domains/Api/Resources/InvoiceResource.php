@@ -18,6 +18,8 @@ class InvoiceResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
+            'external_source' => $this->external_source,
+            'external_id' => $this->external_id,
             'id' => $this->id,
             'number' => $this->number,
             'status' => $this->status->value,
@@ -38,6 +40,9 @@ class InvoiceResource extends JsonResource
             'has_justificatif' => filled($this->justificatif_path),
             'delivery_note' => $this->delivery_note,
             'intro_text' => $this->intro_text,
+            'customer_reference' => $this->customer_reference,
+            'purchase_order_reference' => $this->purchase_order_reference,
+            'delivery_reference' => $this->delivery_reference,
             'amount_paid' => $this->amountPaid(),
             'amount_due' => $this->amountDue(),
             'lines' => InvoiceLineResource::collection($this->whenLoaded('lines')),

@@ -119,6 +119,17 @@ class ReconciliationFlowTest extends TestCase
         }
     }
 
+    public function test_import_detects_a_utf16_bank_statement_before_persisting_it(): void
+    {
+        $fixture = file_get_contents(__DIR__.'/../../fixtures/camt053_sample.xml');
+        $xml = mb_convert_encoding(str_replace('encoding="UTF-8"', 'encoding="UTF-16"', $fixture), 'UTF-16LE', 'UTF-8');
+        $import = app(BankImportService::class)->importCamtFile($this->bankAccount, "\xff\xfe".$xml, 'statement.xml');
+
+        $this->assertSame(CamtFormat::Camt053, $import->format);
+        $this->assertSame('STMT-2026-001', $import->statement_id);
+        $this->assertCount(3, $import->transactions);
+    }
+
     public function test_import_camt054_creates_transactions(): void
     {
         $importService = app(BankImportService::class);
@@ -449,7 +460,7 @@ class ReconciliationFlowTest extends TestCase
             'date' => '2026-03-31',
             'reference' => 'VAT-SETTLEMENT-2026-Q1',
             'description' => 'VAT settlement',
-            'is_posted' => true,
+            'is_posted' => false,
             'type' => 'vat_settlement',
         ]);
         TransactionLine::create([
@@ -474,6 +485,7 @@ class ReconciliationFlowTest extends TestCase
             'reference' => 'VAT-PAYMENT-001',
         ]);
 
+        $journalEntry->update(['is_posted' => true]);
         $result = app(ReconciliationService::class)->reconcileWithVatSettlement($transaction, $journalEntry);
 
         $this->assertTrue($result->is_reconciled);
@@ -492,7 +504,7 @@ class ReconciliationFlowTest extends TestCase
             'date' => '2026-03-31',
             'reference' => 'VAT-SETTLEMENT-2026-Q1',
             'description' => 'VAT settlement',
-            'is_posted' => true,
+            'is_posted' => false,
             'type' => 'vat_settlement',
         ]);
         TransactionLine::create([
@@ -517,6 +529,7 @@ class ReconciliationFlowTest extends TestCase
             'reference' => 'VAT-PAYMENT-002',
         ]);
 
+        $journalEntry->update(['is_posted' => true]);
         $this->expectException(ReconciliationFailedException::class);
         app(ReconciliationService::class)->reconcileWithVatSettlement($transaction, $journalEntry);
     }

@@ -323,6 +323,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Git hooks:** run Pint and PHPStan inside the container when the host has no
   PHP, instead of reporting the missing interpreter as a style violation.
 
+## [3.12.3]
+
+- Restored QR-bill marks when generating invoice PDFs through the web application. The payment QR code prints the original Swiss cross at 7 × 7 mm. The PDF renderer loads logos from the issuing organization's own files.
+- Duplicated invoices calculate their due date from the saved payment terms, including localized day counts. If those terms are unavailable, Gäld uses the customer's terms, then the organization's default.
+- Managed CE upgrades cover v3.11.0, v3.12.0, v3.12.1 and v3.12.2. Enterprise installations use the signed EE v2.10.2 package.
+
+## [3.12.2]
+
+- Updated Symfony HttpFoundation, HttpKernel and Serializer to 8.1.13, and Mailer and Routing to 8.1.12. The updated lock resolves seven security advisories without a database migration.
+- The managed PostgreSQL 16.16 Bookworm image updates Debian PAM and zlib. The image retains the PostgreSQL server, backup and restore binaries from the previous release.
+- The managed Redis 7.4.12 image uses Alpine OpenSSL 3.5.9-r2 on AMD64 and ARM64.
+- Managed upgrades support v3.11.0, v3.12.0 and v3.12.1. Enterprise installations use the signed EE v2.10.2 package. Keep the existing installation root and enrolled public keys when running the v3.12.2 launcher.
+
+## [3.12.1]
+
+- Spreadsheet imports now check every workbook entry before the importer reads it.
+- Native Linux installations connect Nginx to PHP-FPM through a socket restricted to the web service. Start an upgrade from an older native installation with the new signed launcher as described in the [managed installation guide](docs/ce-managed-installation.md).
+- Managed Docker installations use Redis 7.4.12 with the Alpine OpenSSL and zlib updates. Start the update from v3.11.0 or v3.12.0 with the signed v3.12.1 launcher. The new Redis image is published as `ghcr.io/scanix/gaeld-redis` with build provenance.
+- The passkey verifier uses WebAuthn Framework 5.3.13 for registration and sign-in.
+
+## [3.12.0]
+
+### Accounting archive packages
+
+- New and replaced invoice supporting PDFs stay linked to their invoices. Archive capture retains each version. On v3.11, uploading a PDF could save its bytes without linking them to the draft invoice. Keep the original files and backups, verify each document against the intended invoice, then re-upload it there after upgrading if the download is missing. Historical upload names do not identify the invoice.
+
+- Failed uploads release their monthly invoice and file-storage reservations. If a webhook queue becomes unavailable after an invoice is saved, the form still confirms the saved invoice. Due webhook deliveries retry with their original event and delivery IDs.
+
+- Capture a fiscal year as a dated company archive containing a frozen accounting snapshot, document versions, original files and an inventory with hashes. Repeating capture with unchanged data reuses the existing package.
+- Missing source files create a visible incident. Restore the original file and resume preparation to continue from the frozen snapshot. Accounting permissions and company access apply to inspection, retry and export.
+- Scheduled capture includes archived organizations. Repeated capture of the same missing original preserves its existing incident, and keeps its evidence available for review.
+- Upgrade managed CE v3.11.0 with the signed v3.12.0 artifacts. Operators using EE can check the signed compatibility receipt for the exact supported private package. Preserve a verified backup and recovery identity before the upgrade. [Archive package operating guide](https://github.com/Scanix/Gaeld/blob/v3.12.0/docs/preservation-r2.md)
+
+## [3.11.0]
+
+### Installation and upgrades
+
+- Self-hosted Community Edition can now install a signed managed release on Linux Docker for AMD64 and ARM64, Apple Silicon Docker, or a dedicated Ubuntu 24.04 LTS ARM64 host using systemd.
+- Existing CE Sail installations on v3.8.28, v3.9.0 or v3.10.0 can adopt the managed Docker setup. The installer carries over the database, original files, queued jobs and application key. Existing users retain their logins.
+- For a source-archive installation, obtain the original release archive and verify its published SHA-256. Supply both to `./gaeld adopt` so the installer can verify the installed source before it transfers data. [Installation and source-archive migration guide](https://github.com/Scanix/Gaeld/blob/v3.11.0/docs/ce-managed-installation.md)
+- Managed backup encrypts the database and files after the application stops its writers. Restore verifies the backup before returning the installation to service. Keep the recovery identity outside the installation and store a separate recovery copy.
+
+### Security
+
+- The managed Docker release uses PHP 8.4.28, nginx 1.30.7, PostgreSQL 16.16 and Redis 7.4.12. Its signed manifest identifies the exact application, web, database and queue images. The application and web images include the Debian and Alpine security packages installed at build time.
+- CAMT bank statements, Bexio XLSX imports and ECB exchange-rate updates now check incoming XML before parsing. CAMT imports also recognize supported encodings before identifying the statement format. If you run v3.10.0, use a vendor-patched libxml2 build for PHP or apply the reviewed Gäld import patch while you upgrade. Debian lists affected packages under CVE-2026-6653. [Debian advisory](https://security-tracker.debian.org/tracker/CVE-2026-6653) · [Gäld application patch](https://github.com/Scanix/Gaeld/commit/4eac115bf3ec85359498be812482bfac0326a356)
+
+## [3.10.0] - 2026-11-23
+
+### Added
+
+- Synchronize contacts and draft invoices through organization-scoped external references and explicit upsert endpoints. Deleted records reserve their references.
+- Read VAT rates and invoice catalogue items through the API, including public VAT IDs accepted by invoice lines.
+- Print customer, purchase-order and delivery references on invoices in the invoice language.
+- Deliver signed invoice creation, finalization, payment and cancellation events from API and web actions after commit. Retries preserve event and delivery IDs.
+
+### Changed
+
+- Update Stripe PHP to 23.1, TCPDF to 7.0, Laravel Permission to 8.5, Deployer to 8.0 and Laravel to 13.42. Upgrade the locked frontend and development dependencies.
+
 ## [3.9.0] - 2026-11-15
 
 ### Added

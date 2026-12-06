@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Build the document signed by the protected public-release workflow."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+from adopt import SAIL_RELEASES
+from manage import EE_ACCEPTANCE_KEY_SHA256, RELEASE_KEY_SHA256, build_image_repositories, supports_managed_postgres, supports_managed_redis, version as version_order
+from verify_adoption_receipt import verify as verify_adoption_receipt
+
+
+RELEASE_PUBLIC_KEY = Path(__file__).resolve().parents[2] / 'docs/keys/release.pub'
+ARCHIVE_PREDECESSORS = {
+    '3.12.0': ['3.11.0'],
+    '3.12.1': ['3.11.0', '3.12.0'],
+    '3.12.2': ['3.11.0', '3.12.0', '3.12.1'],
+    '3.12.3': ['3.11.0', '3.12.0', '3.12.1', '3.12.2'],
+}
+
+# Public package identity recorded in the signed v3.12.1 EE acceptance.
+EE_2_10_2 = {
+    'version': '2.10.2',
+    'commit': 'e61c2533263084f98aedba31b73fc4af7154887b',
+    'content_sha256': '9d1ba467c613e7ca717aa87467600697cc15434ba69ed851646c1073ab6375d0',
+    'registry_zip_sha256': 'a84b32d8d14ace9696a9e7dc9b03872ec8b4be87c153ec616ccb339aa9b8e9ef',
+    'tag_object': 'b2c788476ad5790ab7a608a7a12a4e919dbc3fb8',
+}
+
+
+def sha256(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def verify_installer(args, allowed, images):
+    if not isinstance(allowed, list) or sorted(allowed) != sorted(SAIL_RELEASES):
+        raise ValueError('The v3.11 installer requires exact rehearsals from every supported Sail release.')
+    evidence = json.loads(Path(args.adoption_receipt).read_text())
+    if not isinstance(evidence, list):
+        raise ValueError('A complete adoption matrix is required.')
+    observed = set()
+    for receipt in evidence:
+        if not isinstance(receipt, dict) or receipt.get('host_system') != 'Linux' or receipt.get('baseline_version') not in allowed:
+            raise ValueError('The adoption matrix contains an unknown baseline.')
+        previous = receipt['baseline_version']
+        tag_commit = subprocess.check_output(['git', 'rev-parse', f'refs/tags/v{previous}^{{commit}}'], text=True).strip()
+        verify_adoption_receipt(receipt, version=args.version, commit=args.commit, source=args.source,
+                                images=images, baseline_version=previous, baseline_commit=tag_commit)
+        observed.add((previous, receipt['platform'], receipt['source_kind']))
+    required = {(previous, platform, 'git') for previous in allowed for platform in ('linux/amd64', 'linux/arm64')}
+    if not required.issubset(observed):
+        raise ValueError('The adoption matrix is missing a supported Git baseline or Docker architecture.')
+    required.update(('3.9.0', platform, 'archive') for platform in ('linux/amd64', 'linux/arm64'))
+    if observed != required or len(evidence) != len(required):
+        raise ValueError('The published v3.9.0 archive must pass on each architecture, with one receipt per required route.')
+
+
+def verify_archive_upgrade(args, allowed, images, ee):
+    stage = args.version.split('-')[0]
+    baselines = ARCHIVE_PREDECESSORS[stage]
+    if allowed != baselines or not ee:
+        raise ValueError('Archive packages require the qualified predecessor releases and a verified EE pair.')
+    if not all((args.ee_receipt, args.ee_receipt_signature, args.ee_receipt_key)):
+        raise ValueError('A signed exact-pair acceptance receipt is required before declaring EE compatibility.')
+    receipt = json.loads(Path(args.ee_receipt).read_text())
+    if receipt.get('source_sha256') != sha256(args.source) or receipt.get('candidate_images') != images:
+        raise ValueError('Archive qualification must cover the exact source bytes and images.')
+    if stage in ('3.12.2', '3.12.3') and (ee != ['2.10.2'] or receipt.get('ee_packages') != [EE_2_10_2]):
+        raise ValueError(f'The v{stage} upgrade requires the published EE v2.10.2 package.')
+    if len(baselines) > 1:
+        paths = receipt.get('archive_paths')
+        if not isinstance(paths, dict) or set(paths) != set(baselines):
+            raise ValueError('Patch qualification requires all published upgrade paths.')
+    else:
+        paths = {'3.11.0': receipt}
+    manifests = args.baseline_manifest
+    if not manifests or len(manifests) != len(baselines):
+        raise ValueError('A signed predecessor manifest is required for every supported upgrade path.')
+    packages = {package['version']: package for package in receipt.get('ee_packages', [])}
+    for baseline, manifest in zip(baselines, manifests, strict=True):
+        verify_archive_predecessor(args, baseline, Path(manifest), paths[baseline], ee, packages)
+
+
+def verify_archive_predecessor(args, version, manifest, evidence, ee, packages):
+    previous = subprocess.check_output(['git', 'rev-parse', f'refs/tags/v{version}^{{commit}}'], text=True).strip()
+    key = RELEASE_PUBLIC_KEY
+    if sha256(key) != RELEASE_KEY_SHA256:
+        raise ValueError('Unexpected public release signing key.')
+    subprocess.run(['openssl', 'pkeyutl', '-verify', '-pubin', '-inkey', key, '-rawin', '-in', manifest,
+                    '-sigfile', manifest.with_name(manifest.name + '.sig')], check=True)
+    baseline = json.loads(manifest.read_text())
+    if (baseline.get('version') != version or baseline.get('edition') != 'ce' or baseline.get('commit') != previous
+            or evidence.get('baseline_source_sha256') != baseline['source']['sha256']
+            or evidence.get('baseline_images') != baseline['images']):
+        raise ValueError('Archive qualification must use the signed predecessor source and image digests.')
+    attempts = evidence.get('archive_upgrades')
+    if not isinstance(attempts, list):
+        raise ValueError('Both CE and EE archive upgrade and recovery results are required.')
+    tested = set()
+    checks = ('capture', 'deduplication', 'missing_source_incident', 'retry', 'export', 'access_controls',
+              'existing_rows_unchanged', 'existing_files_unchanged', 'recovery_rows_unchanged', 'recovery_files_unchanged')
+    patch = len(ARCHIVE_PREDECESSORS[args.version.split('-')[0]]) > 1
+    if patch and version.startswith('3.12.'):
+        checks += ('rollback_to_predecessor', 'rollback_login_and_data')
+    for row in attempts:
+        if not isinstance(row, dict) or row.get('baseline_version') != version or row.get('baseline_commit') != previous:
+            raise ValueError('Archive upgrades require the signed predecessor commit.')
+        if patch and (row.get('candidate_version') != args.version or row.get('candidate_commit') != args.commit):
+            raise ValueError('The upgrade row does not cover the exact patch target.')
+        if not isinstance(row.get('checks'), dict) or any(row['checks'].get(check) is not True for check in checks):
+            raise ValueError('Archive upgrade or recovery evidence is incomplete.')
+        edition = row.get('edition')
+        if edition == 'CE':
+            tested.add('CE')
+        elif edition == 'EE' and row.get('ee_version') in ee:
+            package = packages.get(row['ee_version'], {})
+            commit, content = row.get('ee_commit', ''), row.get('ee_content_sha256', '')
+            if (not re.fullmatch(r'[a-f0-9]{40}', commit) or not re.fullmatch(r'[a-f0-9]{64}', content)
+                    or commit != package.get('commit') or content != package.get('content_sha256')):
+                raise ValueError('The restored EE package must match the signed commit and content digest.')
+            tested.add(row['ee_version'])
+        else:
+            raise ValueError('The archive receipt contains an unrecognized edition pair.')
+    if tested != {'CE', *ee} or len(attempts) != len(tested):
+        raise ValueError('Archive evidence is missing an exact CE or EE upgrade path.')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for name in ('version', 'commit', 'source', 'app-digest', 'web-digest', 'postgres-digest', 'redis-digest', 'allowed-from', 'provenance', 'sbom', 'output'):
+        parser.add_argument('--' + name, required=True)
+    parser.add_argument('--compatible-ee-versions', default='[]')
+    parser.add_argument('--adoption-receipt')
+    parser.add_argument('--baseline-manifest', action='append')
+    parser.add_argument('--ee-receipt')
+    parser.add_argument('--ee-receipt-signature')
+    parser.add_argument('--ee-receipt-key')
+    args = parser.parse_args()
+    if not re.fullmatch(r'\d+\.\d+\.\d+(?:-rc\.\d+)?', args.version) or not re.fullmatch(r'[0-9a-f]{40}', args.commit):
+        raise ValueError('Exact version and source commit required')
+    for value in (args.app_digest, args.web_digest, args.postgres_digest, args.redis_digest):
+        if not re.fullmatch(r'sha256:[0-9a-f]{64}', value):
+            raise ValueError('Every image must use an immutable OCI digest')
+    images = {role: repo + '@' + getattr(args, role + '_digest')
+              for role, repo in build_image_repositories(args.version).items()}
+    allowed = json.loads(args.allowed_from)
+    compatible_ee = json.loads(args.compatible_ee_versions)
+    if not isinstance(compatible_ee, list) or not all(re.fullmatch(r'\d+\.\d+\.\d+(?:-rc\.\d+)?', item) for item in compatible_ee):
+        raise ValueError('EE versions must be exact')
+    stage = args.version.split('-')[0]
+    if stage == '3.11.0' and args.adoption_receipt:
+        verify_installer(args, allowed, images)
+        acceptance_name, acceptance_file = 'adoption_acceptance', args.adoption_receipt
+    elif stage in ARCHIVE_PREDECESSORS:
+        verify_archive_upgrade(args, allowed, images, compatible_ee)
+        acceptance_name, acceptance_file = 'archive_upgrade_acceptance', args.ee_receipt
+    else:
+        raise ValueError('A qualified release stage and its matching acceptance evidence are required.')
+    if compatible_ee:
+        if not all((args.ee_receipt, args.ee_receipt_signature, args.ee_receipt_key)):
+            raise ValueError('A signed exact-pair acceptance receipt is required before declaring EE compatibility')
+        if sha256(args.ee_receipt_key) != EE_ACCEPTANCE_KEY_SHA256:
+            raise ValueError('The EE acceptance key fingerprint differs from the pinned project key.')
+        subprocess.run(['openssl', 'pkeyutl', '-verify', '-pubin', '-inkey', args.ee_receipt_key,
+                        '-rawin', '-in', args.ee_receipt, '-sigfile', args.ee_receipt_signature], check=True)
+        receipt = json.loads(Path(args.ee_receipt).read_text())
+        if receipt.get('ce_version') != args.version or receipt.get('ce_commit') != args.commit or receipt.get('status') != 'passed' or receipt.get('boundary_contract') != '1.0.0' or sorted(receipt.get('ee_versions', [])) != sorted(compatible_ee):
+            raise ValueError('EE receipt does not prove these exact CE/EE pairs')
+    base = f'https://github.com/Scanix/Gaeld/releases/download/v{args.version}/'
+    result = {'schema': 1, 'version': args.version, 'commit': args.commit, 'edition': 'ce',
+              'boundary_contract': '1.0.0', 'minimum_version': min(allowed, key=version_order), 'allowed_from': allowed,
+              'migration_policy': 'forward-only', 'compatible_ee_versions': compatible_ee, 'postgres_major': 16, 'redis_major': 7,
+              'images': images,
+              'source': {'url': base + Path(args.source).name, 'sha256': sha256(args.source)},
+              'provenance': {'url': base + Path(args.provenance).name, 'sha256': sha256(args.provenance)},
+              'sbom': {'url': base + Path(args.sbom).name, 'sha256': sha256(args.sbom)},
+              acceptance_name: {'url': base + Path(acceptance_file).name, 'sha256': sha256(acceptance_file)}}
+    if supports_managed_redis(args.version):
+        result['redis_distribution'] = 'gaeld'
+    if supports_managed_postgres(args.version):
+        result['postgres_distribution'] = 'gaeld'
+    if compatible_ee:
+        result['ee_acceptance'] = {'url': base + Path(args.ee_receipt).name, 'sha256': sha256(args.ee_receipt)}
+    Path(args.output).write_text(json.dumps(result, sort_keys=True, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

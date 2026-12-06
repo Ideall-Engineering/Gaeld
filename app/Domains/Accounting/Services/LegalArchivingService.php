@@ -90,7 +90,9 @@ class LegalArchivingService
             'checksum_sha256' => $checksum,
             'storage_path' => $relativePath,
             'archived_at' => $now,
-            'expires_at' => $now->copy()->addYears(self::RETENTION_YEARS),
+            'expires_at' => $period !== null
+                ? Carbon::parse($period->toDate)->endOfDay()->addYears(self::RETENTION_YEARS)
+                : $now->copy()->endOfYear()->addYears(self::RETENTION_YEARS),
             'verified_at' => null,
         ];
 
@@ -160,7 +162,7 @@ class LegalArchivingService
         $lock->block(10);
 
         try {
-            $invoices = Invoice::where('organization_id', $orgId)
+            $invoices = Invoice::with(['lines', 'payments'])->where('organization_id', $orgId)
                 ->whereBetween('issue_date', [$period->fromDate, $period->toDate]);
             if (! $preservePreviousVersion) {
                 $invoices->whereNull('archived_at');
@@ -168,7 +170,9 @@ class LegalArchivingService
             $invoices
                 ->each(function (Invoice $doc) use ($period): void {
                     $this->archiveDocument($doc, 'invoice', $period);
-                    $doc->update(['archived_at' => now()]);
+                    if ($doc->archived_at === null) {
+                        $doc->update(['archived_at' => now()]);
+                    }
                 });
 
             $expenses = Expense::where('organization_id', $orgId)
@@ -179,12 +183,14 @@ class LegalArchivingService
             $expenses
                 ->each(function (Expense $doc) use ($period): void {
                     $this->archiveDocument($doc, 'expense', $period);
-                    $doc->update(['archived_at' => now()]);
+                    if ($doc->archived_at === null) {
+                        $doc->update(['archived_at' => now()]);
+                    }
                 });
 
             // Lines carry the amounts, so they must be part of the archived
             // payload and its checksum, not just the entry header.
-            $journalEntries = JournalEntry::with('lines')
+            $journalEntries = JournalEntry::with(['lines.account'])
                 ->where('organization_id', $orgId)
                 ->whereBetween('date', [$period->fromDate, $period->toDate]);
             if (! $preservePreviousVersion) {
@@ -193,7 +199,9 @@ class LegalArchivingService
             $journalEntries
                 ->each(function (JournalEntry $doc) use ($period): void {
                     $this->archiveDocument($doc, 'journal_entry', $period);
-                    $doc->update(['archived_at' => now()]);
+                    if ($doc->archived_at === null) {
+                        $doc->update(['archived_at' => now()]);
+                    }
                 });
 
             $startKey = (int) Carbon::parse($period->fromDate)->format('Ym');
@@ -208,7 +216,9 @@ class LegalArchivingService
             $salarySlips
                 ->each(function (SalarySlip $doc) use ($period): void {
                     $this->archiveDocument($doc, 'salary_slip', $period);
-                    $doc->update(['archived_at' => now()]);
+                    if ($doc->archived_at === null) {
+                        $doc->update(['archived_at' => now()]);
+                    }
                 });
 
             if ($preservePreviousVersion) {

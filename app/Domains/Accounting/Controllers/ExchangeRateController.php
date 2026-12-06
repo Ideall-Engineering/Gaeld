@@ -8,6 +8,8 @@ use App\Domains\Accounting\Requests\StoreExchangeRateRequest;
 use App\Domains\Organizations\Services\CurrentOrganization;
 use App\Http\Controllers\Concerns\HandlesFlashErrorResponses;
 use App\Http\Controllers\Controller;
+use App\Support\ImportedXml;
+use App\Support\InvalidImportedXml;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Http;
 use Inertia\Inertia;
@@ -77,7 +79,12 @@ class ExchangeRateController extends Controller
             return $this->backWithError(__('app.unexpected_error'));
         }
 
-        $xml = @simplexml_load_string($response->body());
+        try {
+            $document = ImportedXml::document($response->body());
+        } catch (InvalidImportedXml) {
+            return $this->backWithError(__('app.unexpected_error'));
+        }
+        $xml = @simplexml_load_string($document, options: LIBXML_NONET);
         if (! $xml) {
             return $this->backWithError(__('app.unexpected_error'));
         }
@@ -103,7 +110,7 @@ class ExchangeRateController extends Controller
             }
         }
 
-        if (! $chfRate || $chfRate <= 0) {
+        if ($chfRate === null || ! is_finite($chfRate) || $chfRate <= 0) {
             return $this->backWithError(__('app.unexpected_error'));
         }
 
@@ -111,7 +118,7 @@ class ExchangeRateController extends Controller
         foreach ($dateNode->Cube as $currencyNode) {
             $currency = (string) $currencyNode['currency'];
             $rate = (float) $currencyNode['rate'];
-            if ($rate > 0) {
+            if (is_finite($rate) && $rate > 0) {
                 $rates[$currency] = $rate;
             }
         }
@@ -126,7 +133,7 @@ class ExchangeRateController extends Controller
                 $rateToChf = $chfRate / $rates[$currency];
             }
 
-            if (! $rateToChf || $rateToChf <= 0) {
+            if ($rateToChf === null || ! is_finite($rateToChf) || $rateToChf === 0.0) {
                 continue;
             }
 

@@ -2,6 +2,7 @@
 
 namespace App\Domains\Invoicing\Services;
 
+use App\Domains\Invoicing\DTOs\InvoicePayloadData;
 use App\Domains\Invoicing\Enums\InvoiceLineType;
 use App\Domains\Invoicing\Enums\InvoiceStatus;
 use App\Domains\Invoicing\Enums\InvoiceTaxTreatment;
@@ -302,21 +303,29 @@ class InvoicePdfRenderer
 
     private function renderLogo(TCPDF $tcpdf, Organization $organization): void
     {
-        $logoFullPath = $organization->logo_path ? Storage::disk('local')->path($organization->logo_path) : null;
-        if (! $logoFullPath || ! file_exists($logoFullPath)) {
+        $logoPath = $organization->logo_path;
+        if (! $logoPath || dirname($logoPath) !== 'logos/'.$organization->id) {
             return;
         }
 
-        $logoWidth = (float) InvoicePdfStyle::LOGO_WIDTH;
-        $logoHeight = (float) InvoicePdfStyle::LOGO_MAX_HEIGHT;
-        $imageSize = @getimagesize($logoFullPath);
-        if ($imageSize !== false && $imageSize[0] > 0 && $imageSize[1] > 0) {
-            $aspectRatio = $imageSize[0] / $imageSize[1];
-            $logoHeight = min(InvoicePdfStyle::LOGO_MAX_HEIGHT, $logoWidth / $aspectRatio);
-            $logoWidth = $logoHeight * $aspectRatio;
+        $disk = Storage::disk('local');
+        $root = realpath($disk->path(''));
+        $file = realpath($disk->path($logoPath));
+        if ($root === false || $file !== $root.DIRECTORY_SEPARATOR.$logoPath || ! is_file($file)) {
+            return;
         }
 
-        $tcpdf->Image($logoFullPath, InvoicePdfStyle::LOGO_X, InvoicePdfStyle::LOGO_Y, $logoWidth, $logoHeight);
+        // Read the tenant's uploaded raster logo here so TCPDF never needs
+        // access to private storage (upstream v3.12).
+        $bytes = $disk->get($logoPath);
+        $size = is_string($bytes) && $bytes !== '' ? @getimagesizefromstring($bytes) : false;
+        if ($size === false || $size[0] <= 0 || $size[1] <= 0 || ! in_array($size[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG], true)) {
+            return;
+        }
+
+        $ratio = $size[0] / $size[1];
+        $height = min(InvoicePdfStyle::LOGO_MAX_HEIGHT, InvoicePdfStyle::LOGO_WIDTH / $ratio);
+        $tcpdf->Image('@'.$bytes, InvoicePdfStyle::LOGO_X, InvoicePdfStyle::LOGO_Y, $height * $ratio, $height);
     }
 
     private function renderSender(TCPDF $tcpdf, Organization $organization): void
@@ -401,6 +410,14 @@ class InvoicePdfRenderer
         }
         if (filled($invoice->delivery_note)) {
             $rows[] = [$this->t('pdf_delivery_note'), (string) $invoice->delivery_note];
+        }
+        if ($invoice instanceof Invoice) {
+            foreach (InvoicePayloadData::COMMERCIAL_REFERENCE_FIELDS as $field) {
+                $reference = $invoice->getAttribute($field);
+                if (is_string($reference) && $reference !== '') {
+                    $rows[] = [$this->t('pdf_'.$field), $reference];
+                }
+            }
         }
         if ($invoice instanceof Invoice && filled($invoice->qr_reference) && ! $invoice->hasPaymentPlan()) {
             $rows[] = [$this->t('pdf_reference'), (string) $invoice->qr_reference];

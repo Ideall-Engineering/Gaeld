@@ -187,20 +187,25 @@ class InvoiceFlowTest extends TestCase
         $this->assertStringContainsString('1621.50 EUR @ 0.95000000 CHF', $posted->journalEntry->description);
     }
 
-    private function createForeignPaymentInvoice(): Invoice
+    private function createForeignPaymentInvoice(bool $legacyUnconverted = false): Invoice
     {
         ExchangeRate::create([
             'organization_id' => $this->org->id, 'currency_from' => 'EUR', 'currency_to' => 'CHF',
-            'rate' => '0.95000000', 'date' => '2026-03-01', 'source' => 'manual',
+            'rate' => $legacyUnconverted ? '1.00000000' : '0.95000000', 'date' => '2026-03-01', 'source' => 'manual',
         ]);
         Account::create([
             'organization_id' => $this->org->id, 'code' => '6900',
             'name' => 'Financial Expenses', 'type' => AccountType::Expense->value,
         ]);
 
-        return app(FinalizeInvoiceAction::class)->execute($this->createInvoice(['currency' => 'EUR'], [[
+        $invoice = app(FinalizeInvoiceAction::class)->execute($this->createInvoice(['currency' => 'EUR'], [[
             'description' => 'Consulting', 'quantity' => 1, 'unit_price' => '100.01', 'vat_rate_id' => $this->vatRate->id,
         ]]));
+        if ($legacyUnconverted) {
+            ExchangeRate::query()->update(['rate' => '0.95000000']);
+        }
+
+        return $invoice;
     }
 
     public function test_foreign_full_payment_clears_the_booked_receivable_including_rounding(): void
@@ -252,11 +257,7 @@ class InvoiceFlowTest extends TestCase
 
     public function test_legacy_foreign_invoice_uses_its_original_unconverted_ledger_value(): void
     {
-        $invoice = $this->createForeignPaymentInvoice();
-        $lines = $invoice->journalEntry->lines;
-        $lines->firstWhere('description', 'Accounts Receivable')->update(['debit' => '108.11']);
-        $lines->first(fn ($line) => str_starts_with($line->description, 'Revenue'))->update(['credit' => '100.01']);
-        $lines->first(fn ($line) => str_starts_with($line->description, 'VAT Output'))->update(['credit' => '8.10']);
+        $invoice = $this->createForeignPaymentInvoice(legacyUnconverted: true);
         $payment = app(InvoiceAccountingService::class)->recordPayment($invoice, new RecordPaymentData(
             amount: '108.11', paymentDate: '2026-04-01', paymentMethod: PaymentMethod::Bank, reference: null,
         ));
@@ -629,6 +630,55 @@ class InvoiceFlowTest extends TestCase
         $this->assertEquals(InvoiceStatus::Paid, $invoice->status);
         $this->assertEquals(2, $invoice->payments()->count());
         $this->assertTrue($invoice->isFullyPaid());
+    }
+
+    public function test_duplicate_uses_the_payment_terms_for_the_due_date(): void
+    {
+        $this->travelTo('2026-11-30 10:00:00');
+        $this->org->update(['default_payment_terms_days' => 20]);
+
+        $invoice = $this->createInvoice(['payment_terms' => '15']);
+        $this->assertSame('2026-12-15', app(DuplicateInvoiceAction::class)->execute($invoice)->due_date->toDateString());
+
+        $this->customer->update(['payment_terms' => '10']);
+        $invoice = $this->createInvoice(['number' => 'INV-2026-002']);
+        $this->assertSame('2026-12-10', app(DuplicateInvoiceAction::class)->execute($invoice)->due_date->toDateString(), 'customer terms when the invoice has none');
+
+        $this->customer->update(['payment_terms' => null]);
+        $invoice = $this->createInvoice(['number' => 'INV-2026-003']);
+        $this->assertSame('2026-12-20', app(DuplicateInvoiceAction::class)->execute($invoice)->due_date->toDateString(), 'organization default last');
+    }
+
+    /** @return array<string, array{string, string|null, int, string}> */
+    public static function duplicateTerms(): array
+    {
+        return [
+            'numeric zero' => ['0', '7', 18, '2026-11-30'],
+            'English prefix' => ['Net 15', null, 18, '2026-12-15'],
+            'German or Italian prefix' => ['Netto 45', null, 18, '2027-01-14'],
+            'French suffix' => ['30 jours net', null, 18, '2026-12-30'],
+            'English suffix' => ['7 days', null, 18, '2026-12-07'],
+            'German suffix' => ['5 Tage', null, 18, '2026-12-05'],
+            'Italian suffix' => ['8 giorni', null, 18, '2026-12-08'],
+            'custom text uses customer terms' => ['2% in 10 days, net 30', 'Net 12', 18, '2026-12-12'],
+            'invalid terms use organization' => ['on delivery', 'as agreed', 18, '2026-12-18'],
+            'unrepresentable day count uses organization' => [str_repeat('9', 24), null, 18, '2026-12-18'],
+        ];
+    }
+
+    #[DataProvider('duplicateTerms')]
+    public function test_duplicate_recognizes_unambiguous_terms_and_preserves_original(string $terms, ?string $customerTerms, int $defaultDays, string $expected): void
+    {
+        $this->travelTo('2026-11-30 10:00:00');
+        $this->org->update(['default_payment_terms_days' => $defaultDays]);
+        $this->customer->update(['payment_terms' => $customerTerms]);
+        $invoice = $this->createInvoice(['payment_terms' => $terms]);
+
+        $duplicate = app(DuplicateInvoiceAction::class)->execute($invoice);
+
+        $this->assertSame($expected, $duplicate->due_date->toDateString());
+        $this->assertSame($terms, $duplicate->payment_terms);
+        $this->assertSame('2026-04-15', $invoice->fresh()->due_date->toDateString());
     }
 
     public function test_duplicate_invoice(): void
