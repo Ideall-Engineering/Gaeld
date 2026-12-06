@@ -108,6 +108,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: lint
     strategy:
+      # Every group reports its failures, not only the first one to fail.
+      fail-fast: false
       matrix:
         include:
           # Feature tests split into 3 balanced groups to stay under 120s timeout.

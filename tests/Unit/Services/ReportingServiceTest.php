@@ -62,8 +62,8 @@ class ReportingServiceTest extends TestCase
         $first = $this->makeAccount('3000', 'Revenue', AccountType::Revenue);
         $second = $this->makeAccount('3200', 'Other Revenue', AccountType::Revenue);
         $ledger = Mockery::mock(LedgerQueryService::class);
-        $ledger->shouldReceive('accountBalance')->with($first->id, '2026-01-01', '2026-03-31')->andReturn('90071992547409.91');
-        $ledger->shouldReceive('accountBalance')->with($second->id, '2026-01-01', '2026-03-31')->andReturn('0.02');
+        $ledger->shouldReceive('accountBalance')->with($first->id, '2026-01-01', '2026-03-31', StatementBasis::Operational)->andReturn('90071992547409.91');
+        $ledger->shouldReceive('accountBalance')->with($second->id, '2026-01-01', '2026-03-31', StatementBasis::Operational)->andReturn('0.02');
 
         $report = (new ReportingService($ledger))->profitAndLoss($this->organization->id, '2026-01-01', '2026-03-31');
 
