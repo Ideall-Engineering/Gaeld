@@ -61,11 +61,16 @@ class LedgerQueryService
         $account = Account::findOrFail($accountId);
         // The basis belongs in the key: the same account over the same dates has
         // two different answers, and they must not overwrite one another.
-        $cacheKey = "account_balance:{$basis->value}:{$accountId}:{$fromDate}:{$toDate}";
+        $cacheKey = "account_balance:v2:{$basis->value}:{$accountId}:{$fromDate}:{$toDate}";
         $orgTag = "org:{$account->organization_id}:ledger";
 
         $calculateBalance = function () use ($account, $fromDate, $toDate, $basis): string {
-            $totals = $this->accountLines($account, $fromDate, $toDate, $basis)
+            // A cumulative balance starts at the latest full opening that was
+            // posted by hand or imported (upstream). Openings Gäld carries
+            // forward itself are left out by accountLines() instead, since
+            // their history is still in the ledger.
+            $balanceFrom = $fromDate ?? $this->openingBalanceDate($account->organization_id, $toDate, withoutCarryForward: true);
+            $totals = $this->accountLines($account, $balanceFrom, $toDate, $basis)
                 ->selectRaw('COALESCE(SUM(transaction_lines.debit), 0) AS total_debit, COALESCE(SUM(transaction_lines.credit), 0) AS total_credit')
                 ->first();
 
@@ -872,11 +877,12 @@ class LedgerQueryService
      * including accounts omitted because their balance was zero.
      * Restatement entries are deltas and must not replace the opening date.
      */
-    private function openingBalanceDate(string $organizationId, ?string $asOfDate): ?string
+    private function openingBalanceDate(string $organizationId, ?string $asOfDate, bool $withoutCarryForward = false): ?string
     {
         $opening = JournalEntry::where('organization_id', $organizationId)
             ->where('is_posted', true)
             ->where('reference', 'like', 'OPENING-%')
+            ->when($withoutCarryForward, fn ($query) => $query->where(fn ($inner) => self::withoutCarryForward($inner)))
             ->when($asOfDate, fn ($query, $date) => $query->where('date', '<=', $date))
             ->orderByDesc('date')
             ->get(['date', 'reference'])
