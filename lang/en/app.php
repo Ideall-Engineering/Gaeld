@@ -3230,7 +3230,6 @@ return [
     'job_margin' => 'Margin',
     'job_expected_hint' => 'expected :amount',
     'job_payment_expected' => 'Payment expected',
-    'job_payment_no_date' => 'no date',
     'job_people_inherited' => 'from the project',
     'job_people_none' => 'Nobody entered yet. Without a person the net counts for nobody.',
     'job_people_owner_only' => 'Only owners see who has which share.',

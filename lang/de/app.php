@@ -3168,7 +3168,6 @@ return [
     'job_margin' => 'Marge',
     'job_expected_hint' => 'erwartet :amount',
     'job_payment_expected' => 'Zahlung erwartet',
-    'job_payment_no_date' => 'ohne Datum',
     'job_people_inherited' => 'vom Projekt übernommen',
     'job_people_none' => 'Noch niemand eingetragen. Ohne Person zählt das Netto für niemanden.',
     'job_people_owner_only' => 'Nur Inhaber sehen, wer welchen Anteil hat.',

@@ -47,3 +47,8 @@
 ## Nachtrag 2026-12-06: nur das Zahlungsdatum
 
 Die Spalte «Zahlung erwartet» und ihr Jahresfilter lesen nur noch das Feld Zahlungsdatum (`payment_expected_on`), wie die Liste der offenen Aufträge im Steering (Spec 017). Zieltermin und Abrechnungsmonat zählen nicht mehr: der Zieltermin sagt, wann die Arbeit fertig sein soll, nicht wann bezahlt wird. Angezeigt wird das volle Datum. Ohne Zahlungsdatum bleibt die Zelle leer und der Auftrag fällt im Filter unter «ohne Datum».
+
+## Nachtrag 2026-12-06: das Jahr oben filtert die Aufträge
+
+Der Jahresfilter im Spaltenkopf «Zahlung erwartet» entfällt, die Spalte sortiert nur noch. Stattdessen filtert das Jahr oben auf der Seite auch die Aufträge: Ein Auftrag mit Zahlungsdatum erscheint nur im Jahr seines Zahlungsdatums, ausser er hat Buchungen im gewählten Jahr (sie zählen in Ertrag und Ausgaben oben). Aufträge ohne Zahlungsdatum erscheinen in jedem Jahr. Das Datum steht zweistellig, zum Beispiel 01.12.2027.
+

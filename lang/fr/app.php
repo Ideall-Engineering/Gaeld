@@ -3176,7 +3176,6 @@ return [
     'job_margin' => 'Marge',
     'job_expected_hint' => 'attendu :amount',
     'job_payment_expected' => 'Paiement attendu',
-    'job_payment_no_date' => 'sans date',
     'job_people_inherited' => 'repris du projet',
     'job_people_none' => 'Personne n’est encore inscrit. Sans personne, le net ne compte pour personne.',
     'job_people_owner_only' => 'Seuls les propriétaires voient qui a quelle part.',

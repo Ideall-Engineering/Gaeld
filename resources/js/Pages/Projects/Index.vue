@@ -10,7 +10,6 @@ import EmptyState from '@/Components/UI/EmptyState.vue'
 import ProjectFormModal from '@/Components/Projects/ProjectFormModal.vue'
 import ColumnMenu from '@/Components/Projects/ColumnMenu.vue'
 import { useTranslations } from '@/lib/useTranslations'
-import { useFormatters } from '@/lib/useFormatters'
 import { formatCurrency } from '@/lib/utils'
 import { computed, ref, watch } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
@@ -32,7 +31,6 @@ const props = defineProps({
 })
 
 const { t } = useTranslations()
-const { formatDate } = useFormatters()
 
 const statusVariant = { pipeline: 'secondary', possible: 'info', in_progress: 'warning', invoiced: 'outline', done: 'success', lost: 'destructive' }
 const statusLabel = value => props.statuses.find(s => s.value === value)?.label ?? value
@@ -62,18 +60,15 @@ const groupFilter = ref(typeof saved.group === 'string' ? saved.group : '')
 const statusFilter = ref(Array.isArray(saved.statuses) ? saved.statuses : [])
 const personFilter = ref(Array.isArray(saved.people) ? saved.people : [])
 const sort = ref(saved.sort && typeof saved.sort === 'object' ? saved.sort : { key: 'code', dir: 'asc' })
-// Spec 016: the years a job's money is expected in, 'none' for no date.
-const paymentFilter = ref(Array.isArray(saved.paymentYears) ? saved.paymentYears : [])
 // Spec 016: projects folded away, by key; all start unfolded.
 const collapsed = ref(Array.isArray(saved.collapsed) ? saved.collapsed : [])
-watch([showInactive, groupFilter, statusFilter, personFilter, paymentFilter, sort, collapsed], () => {
+watch([showInactive, groupFilter, statusFilter, personFilter, sort, collapsed], () => {
   try {
     localStorage.setItem(FILTER_KEY, JSON.stringify({
       inactive: showInactive.value,
       group: groupFilter.value,
       statuses: statusFilter.value,
       people: personFilter.value,
-      paymentYears: paymentFilter.value,
       collapsed: collapsed.value,
       sort: sort.value,
     }))
@@ -109,8 +104,19 @@ function keyOf(project) {
 // steering lists open jobs. The target date says when the work is due, not
 // when it is paid, so it does not count here. 'YYYY-MM-DD', or null.
 const paymentDate = job => job.payment_expected_on ? String(job.payment_expected_on).slice(0, 10) : null
-const paymentYear = job => paymentDate(job)?.slice(0, 4) ?? 'none'
-const paymentLabel = job => paymentDate(job) ? formatDate(paymentDate(job)) : ''
+const paymentLabel = job => {
+  const date = paymentDate(job)
+  return date ? `${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(0, 4)}` : ''
+}
+// The year at the top filters the jobs too: a job with a payment date shows in
+// that year only, unless it has bookings in the year shown (they count in the
+// totals above). Jobs without a payment date show in every year.
+function inYear(job) {
+  const date = paymentDate(job)
+  if (!date || date.slice(0, 4) === String(props.year)) return true
+  const f = figures.value[job.id] ?? {}
+  return Number(f.revenue || 0) !== 0 || Number(f.expenses || 0) !== 0
+}
 
 const isCollapsed = group => collapsed.value.includes(String(group.key))
 function toggleGroup(group) {
@@ -128,11 +134,6 @@ const groupOptions = computed(() => [
 ])
 const statusOptions = computed(() => props.statuses.map(s => ({ value: s.value, label: s.label })))
 const personOptions = computed(() => props.employees.map(e => ({ value: e.id, label: e.name })))
-const paymentOptions = computed(() => {
-  const years = [...new Set(props.projects.filter(p => p.kind !== 'area').map(paymentYear).filter(y => y !== 'none'))].sort()
-  return [...years.map(y => ({ value: y, label: y })), { value: 'none', label: t('job_payment_no_date') }]
-})
-const paymentFilterLabel = value => value === 'none' ? t('job_payment_no_date') : value
 const columnLabel = { code: 'project', status: 'status', payment: 'job_payment_expected', revenue: 'revenue', expenses: 'expenses', net: 'project_net', margin: 'job_margin' }
 
 function setSort(key, dir) {
@@ -162,7 +163,7 @@ const matches = (job) => {
   if (groupFilter.value && String(groupOf(job)?.id ?? 'none') !== groupFilter.value) return false
   // Without a status filter lost jobs stay out, as they count for nobody.
   if (statusFilter.value.length ? !statusFilter.value.includes(job.status) : job.status === 'lost') return false
-  if (paymentFilter.value.length && !paymentFilter.value.includes(paymentYear(job))) return false
+  if (!inYear(job)) return false
   if (personFilter.value.length && !keyOf(job).shares.some(s => personFilter.value.includes(s.employee_id))) return false
   const q = search.value.trim().toLowerCase()
   if (!q) return true
@@ -170,11 +171,10 @@ const matches = (job) => {
   return [job.code, job.name, f.customer, groupOf(job)?.name].some(v => (v ?? '').toLowerCase().includes(q))
 }
 
-const hasFilter = computed(() => statusFilter.value.length > 0 || personFilter.value.length > 0 || paymentFilter.value.length > 0 || groupFilter.value !== '' || search.value !== '')
+const hasFilter = computed(() => statusFilter.value.length > 0 || personFilter.value.length > 0 || groupFilter.value !== '' || search.value !== '')
 function clearFilters() {
   statusFilter.value = []
   personFilter.value = []
-  paymentFilter.value = []
   groupFilter.value = ''
   search.value = ''
   sort.value = { key: 'code', dir: 'asc' }
@@ -360,10 +360,6 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
         {{ t('status') }}: {{ statusFilter.map(v => statusOptions.find(o => o.value === v)?.label ?? v).join(', ') }}
         <button type="button" :aria-label="t('column_filter_clear')" @click="statusFilter = []"><X class="h-3 w-3" /></button>
       </span>
-      <span v-if="paymentFilter.length" class="inline-flex items-center gap-1 rounded-full bg-[hsl(var(--muted))] px-3 py-1">
-        {{ t('job_payment_expected') }}: {{ paymentFilter.map(paymentFilterLabel).join(', ') }}
-        <button type="button" :aria-label="t('column_filter_clear')" @click="paymentFilter = []"><X class="h-3 w-3" /></button>
-      </span>
       <span v-if="personFilter.length" class="inline-flex items-center gap-1 rounded-full bg-[hsl(var(--muted))] px-3 py-1">
         {{ t('project_shares') }}: {{ personFilter.map(nameOf).join(', ') }}
         <button type="button" :aria-label="t('column_filter_clear')" @click="personFilter = []"><X class="h-3 w-3" /></button>
@@ -406,7 +402,7 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
               <ColumnMenu v-model:selected="statusFilter" :label="t('status')" column="status" :sort="sort" :options="statusOptions" @sort="dir => setSort('status', dir)" />
             </th>
             <th class="hidden w-36 px-1 py-2 font-medium md:table-cell">
-              <ColumnMenu v-model:selected="paymentFilter" :label="t('job_payment_expected')" column="payment" :sort="sort" :options="paymentOptions" @sort="dir => setSort('payment', dir)" />
+              <ColumnMenu :label="t('job_payment_expected')" column="payment" :sort="sort" @sort="dir => setSort('payment', dir)" />
             </th>
             <th v-if="can.steer" class="hidden w-44 px-1 py-2 font-medium md:table-cell">
               <ColumnMenu v-model:selected="personFilter" :label="t('project_shares')" column="people" :sortable="false" :options="personOptions" />

@@ -3172,7 +3172,6 @@ return [
     'job_margin' => 'Margine',
     'job_expected_hint' => 'previsto :amount',
     'job_payment_expected' => 'Pagamento previsto',
-    'job_payment_no_date' => 'senza data',
     'job_people_inherited' => 'dal progetto',
     'job_people_none' => 'Ancora nessuno inserito. Senza persona il netto non conta per nessuno.',
     'job_people_owner_only' => 'Solo i titolari vedono chi ha quale quota.',
