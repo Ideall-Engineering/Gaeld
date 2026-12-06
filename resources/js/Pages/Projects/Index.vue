@@ -10,6 +10,7 @@ import EmptyState from '@/Components/UI/EmptyState.vue'
 import ProjectFormModal from '@/Components/Projects/ProjectFormModal.vue'
 import ColumnMenu from '@/Components/Projects/ColumnMenu.vue'
 import { useTranslations } from '@/lib/useTranslations'
+import { useFormatters } from '@/lib/useFormatters'
 import { formatCurrency } from '@/lib/utils'
 import { computed, ref, watch } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
@@ -31,6 +32,7 @@ const props = defineProps({
 })
 
 const { t } = useTranslations()
+const { formatDate } = useFormatters()
 
 const statusVariant = { pipeline: 'secondary', possible: 'info', in_progress: 'warning', invoiced: 'outline', done: 'success', lost: 'destructive' }
 const statusLabel = value => props.statuses.find(s => s.value === value)?.label ?? value
@@ -103,17 +105,12 @@ function keyOf(project) {
   }
   return { shares: [], inherited: false }
 }
-// When a job's money is expected, as in the steering: the payment day, else
-// the billing month, else the target date. 'YYYY-MM', or null.
-function paymentMonth(job) {
-  const date = job.payment_expected_on || job.billing_month || job.target_date
-  return date ? String(date).slice(0, 7) : null
-}
-const paymentYear = job => paymentMonth(job)?.slice(0, 4) ?? 'none'
-const paymentLabel = job => {
-  const month = paymentMonth(job)
-  return month ? `${month.slice(5, 7)}.${month.slice(0, 4)}` : ''
-}
+// When a job's money is expected: the payment date field alone, as the
+// steering lists open jobs. The target date says when the work is due, not
+// when it is paid, so it does not count here. 'YYYY-MM-DD', or null.
+const paymentDate = job => job.payment_expected_on ? String(job.payment_expected_on).slice(0, 10) : null
+const paymentYear = job => paymentDate(job)?.slice(0, 4) ?? 'none'
+const paymentLabel = job => paymentDate(job) ? formatDate(paymentDate(job)) : ''
 
 const isCollapsed = group => collapsed.value.includes(String(group.key))
 function toggleGroup(group) {
@@ -145,7 +142,7 @@ const statusOrder = computed(() => Object.fromEntries(props.statuses.map((s, i) 
 const sortValue = {
   code: j => j.code ?? '',
   status: j => statusOrder.value[j.status] ?? 99,
-  payment: j => paymentMonth(j),
+  payment: j => paymentDate(j),
   revenue: j => Number(j.revenue || 0),
   expenses: j => Number(j.expenses || 0),
   net: j => Number(j.net || 0),

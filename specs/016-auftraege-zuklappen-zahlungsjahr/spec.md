@@ -43,3 +43,7 @@
 
 - Der Monat wird als «03.2027» angezeigt, wie andere Monatsangaben in Gäld; ein volles Zahlungsdatum ebenfalls als Monat, damit die Spalte schmal bleibt.
 - Aufträge ohne Datum stehen unter «ohne Datum» und nicht wie im Steering unter dem laufenden Jahr. So fällt auf, wo ein Datum fehlt.
+
+## Nachtrag 2026-12-06: nur das Zahlungsdatum
+
+Die Spalte «Zahlung erwartet» und ihr Jahresfilter lesen nur noch das Feld Zahlungsdatum (`payment_expected_on`), wie die Liste der offenen Aufträge im Steering (Spec 017). Zieltermin und Abrechnungsmonat zählen nicht mehr: der Zieltermin sagt, wann die Arbeit fertig sein soll, nicht wann bezahlt wird. Angezeigt wird das volle Datum. Ohne Zahlungsdatum bleibt die Zelle leer und der Auftrag fällt im Filter unter «ohne Datum».
