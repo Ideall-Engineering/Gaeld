@@ -200,10 +200,6 @@ final class TokenPermissionMap
                 'viewAny' => Permission::AccountingView,
                 'view' => Permission::AccountingView,
             ],
-            InvoiceCatalogItem::class => [
-                'viewAny' => Permission::InvoicingView,
-                'view' => Permission::InvoicingView,
-            ],
             JournalEntry::class => [
                 'viewAny' => Permission::AccountingView,
                 'view' => Permission::AccountingView,
