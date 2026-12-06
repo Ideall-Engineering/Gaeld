@@ -86,6 +86,14 @@ const pendingOf = y => (y === props.year ? props.steering.pending_payments : pro
 const pendingPayments = computed(() => pendingOf(openYear.value))
 const pendingTotal = computed(() => pendingPayments.value.reduce((sum, p) => sum + num(p.expected), 0))
 const hasPending = computed(() => pendingOf(props.year).length > 0 || pendingOf(props.year + 1).length > 0)
+// The other year of the two tabs, when it has open jobs and the shown one has none.
+const pendingElsewhere = computed(() => {
+  const other = openYear.value === props.year ? props.year + 1 : props.year
+  const list = pendingOf(other)
+  return list.length ? { year: other, total: list.reduce((sum, p) => sum + num(p.expected), 0) } : null
+})
+// The label opens the first year that has open jobs.
+const firstPendingYear = computed(() => (pendingOf(props.year).length || !pendingOf(props.year + 1).length) ? props.year : props.year + 1)
 const openTotal = computed(() => openPayments.value.reduce((sum, p) => sum + num(p.expected), 0))
 // Invoices sent and not paid yet: they come in on their due day.
 const today = new Date().toISOString().slice(0, 10)
@@ -634,7 +642,7 @@ function removeItem(item) {
                 <template v-if="hasPending">
                   <tr class="text-[hsl(var(--muted-foreground))]">
                     <td class="py-1">
-                      <button type="button" class="flex items-center gap-1 hover:underline" @click="showDetails('pending', year)">
+                      <button type="button" class="flex items-center gap-1 hover:underline" @click="showDetails('pending', firstPendingYear)">
                         <Plus class="h-4 w-4" />
                         {{ t('steering_outlook_pending') }}
                       </button>
@@ -821,9 +829,14 @@ function removeItem(item) {
           </div>
 
           <div id="pending-payments" class="scroll-mt-4">
-            <h3 class="mb-1 mt-6 text-sm font-semibold">{{ t('steering_outlook_pending') }}</h3>
+            <h3 class="mb-1 mt-6 text-sm font-semibold">{{ t('steering_outlook_pending') }} {{ openYear }}</h3>
             <p class="mb-3 text-sm text-[hsl(var(--muted-foreground))]">{{ t('steering_pending_desc') }}</p>
-            <p v-if="!pendingPayments.length" class="text-sm text-[hsl(var(--muted-foreground))]">{{ t('steering_pending_none') }}</p>
+            <p v-if="!pendingPayments.length" class="text-sm text-[hsl(var(--muted-foreground))]">
+              {{ t('steering_pending_none', { year: openYear }) }}
+              <button v-if="pendingElsewhere" type="button" class="ml-1 underline hover:no-underline" @click="openYear = pendingElsewhere.year">
+                {{ t('steering_pending_show_year', { year: pendingElsewhere.year, amount: formatCurrency(pendingElsewhere.total) }) }}
+              </button>
+            </p>
             <div v-else class="overflow-x-auto">
               <table class="w-full text-sm [&_td]:pr-3 [&_th]:pr-3">
                 <thead>

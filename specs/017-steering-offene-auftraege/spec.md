@@ -32,3 +32,7 @@
 
 - `SteeringService::forYear` liefert zusätzlich `pending_payments` und `pending_payments_next_year`, gleich aufgebaut wie `open_payments` (mit Namen der Personen).
 - Test: `SteeringTest::test_open_jobs_with_a_payment_date_are_listed_apart_and_not_counted`.
+
+## Nachtrag 2026-12-06: Jahr sichtbar
+
+Die Liste «Offene Aufträge mit Zahlungsdatum» folgt dem Jahresreiter der Karte «Noch offene Zahlungseingänge». Ihre Überschrift nennt das Jahr. Ist sie leer und hat das andere Jahr Einträge, bietet sie den Wechsel mit Betrag an. Ein Klick auf die Beschriftung in der Tabelle öffnet das erste Jahr mit Einträgen.
