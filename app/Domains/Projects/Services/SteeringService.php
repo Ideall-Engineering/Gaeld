@@ -120,6 +120,7 @@ class SteeringService
         $later = $zero();
         $general = $zero();
         $openPayments = [];
+        $pendingPayments = [];
         $openByJob = $this->openByJob($organizationId);
         $once = $this->generalCosts->forPeriod($organizationId, $year, $from, $to);
 
@@ -169,6 +170,23 @@ class SteeringService
             $everRevenue = $ever[$project->id]['revenue'] ?? '0.00';
             $rest = $this->restOf($project, $everRevenue);
             $restInYear = $this->expectsInYear($project, $year) ? $rest : '0.00';
+            // Spec 017: an open job whose payment day is set in the year is
+            // listed apart, not counted (it is not agreed yet).
+            if ($project->status === ProjectStatus::Pipeline && Money::isPositive($rest)
+                && $project->payment_expected_on !== null && (int) $project->payment_expected_on->year === $year) {
+                $pendingKey = $this->keyFor($project, $byId, $shares);
+                $pendingPayments[] = [
+                    'id' => $project->id,
+                    'code' => $project->code,
+                    'name' => $project->name,
+                    'group' => $this->groupOf($project, $byId),
+                    'status' => $project->status->value,
+                    'payment_expected_on' => $project->payment_expected_on->toDateString(),
+                    'sort' => $project->payment_expected_on->toDateString(),
+                    'expected' => $rest,
+                    'people' => $pendingKey === [] ? [] : $this->split($rest, $pendingKey),
+                ];
+            }
             $value = $this->valueOf($project, $booked[$project->id] ?? null, $year, $everRevenue);
             $expectedLater = $this->expectedLater($project, $rest, $year);
             if (Money::compare($value, '0') === 0 && $expectedLater === null) {
@@ -429,7 +447,13 @@ class SteeringService
             collect($openPayments)->sortBy(fn (array $p) => $p['sort'] ?? '9999')->values()->all(),
             array_column($rows, 'name', 'employee_id'),
         );
-        $openNext = $withNextYear ? $this->forYear($organizationId, $year + 1, false)['open_payments'] : [];
+        $pending = $this->withInvoices(
+            $organizationId,
+            collect($pendingPayments)->sortBy('sort')->values()->all(),
+            array_column($rows, 'name', 'employee_id'),
+        );
+        $next = $withNextYear ? $this->forYear($organizationId, $year + 1, false) : null;
+        $openNext = $next['open_payments'] ?? [];
 
         // For the running year the outlook month by month, with the open
         // invoices coming in on their due day.
@@ -460,6 +484,9 @@ class SteeringService
             'unshared_jobs' => $unsharedJobs,
             'open_payments' => $open,
             'open_payments_next_year' => $openNext,
+            // Spec 017: open jobs with a payment day in the year, not counted.
+            'pending_payments' => $pending,
+            'pending_payments_next_year' => $next['pending_payments'] ?? [],
             'open_invoices' => $this->namedInvoices($openInvoices, $byId, $shares, array_column($rows, 'name', 'employee_id')),
             'expected_expenses' => $expected,
             'expected_expenses_next_year' => $expectedNext,

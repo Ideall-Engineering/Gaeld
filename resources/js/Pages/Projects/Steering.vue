@@ -81,6 +81,11 @@ const paymentsOf = y => [
   ...invoicesOf(y).map(i => ({ ...i, invoice: true, key: 'inv-' + i.id + (i.installment ? '-' + i.installment : ''), sort: i.due_date, expected: i.net })),
 ].sort((a, b) => (a.sort ?? '9999').localeCompare(b.sort ?? '9999'))
 const openPayments = computed(() => paymentsOf(openYear.value))
+// Spec 017: open jobs with a payment day in the year, listed apart.
+const pendingOf = y => (y === props.year ? props.steering.pending_payments : props.steering.pending_payments_next_year) ?? []
+const pendingPayments = computed(() => pendingOf(openYear.value))
+const pendingTotal = computed(() => pendingPayments.value.reduce((sum, p) => sum + num(p.expected), 0))
+const hasPending = computed(() => pendingOf(props.year).length > 0 || pendingOf(props.year + 1).length > 0)
 const openTotal = computed(() => openPayments.value.reduce((sum, p) => sum + num(p.expected), 0))
 // Invoices sent and not paid yet: they come in on their due day.
 const today = new Date().toISOString().slice(0, 10)
@@ -100,15 +105,16 @@ function createJob(invoice) {
 const showIncome = ref(false)
 const showExpenses = ref(false)
 function showDetails(kind, y = null) {
-  const shown = kind === 'income' ? showIncome : showExpenses
+  const shown = kind === 'expenses' ? showExpenses : showIncome
   if (y === null) {
     shown.value = !shown.value
   } else {
     shown.value = true
-    if (kind === 'income') openYear.value = y
-    else expectedYear.value = y
+    if (kind === 'expenses') expectedYear.value = y
+    else openYear.value = y
   }
-  if (shown.value) nextTick(() => document.getElementById(kind === 'income' ? 'open-payments' : 'expected-expenses')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  const target = { income: 'open-payments', pending: 'pending-payments', expenses: 'expected-expenses' }[kind]
+  if (shown.value) nextTick(() => document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
 }
 
 // Spec 012: the expenses still expected, in the same two tabs, grouped by
@@ -164,7 +170,8 @@ const outlook = computed(() => [props.year, props.year + 1].map(y => {
   const income = ((y === props.year ? props.steering.open_payments : props.steering.open_payments_next_year) ?? []).reduce((sum, p) => sum + num(p.expected), 0)
   const expenses = num((y === props.year ? props.steering.expected_expenses : props.steering.expected_expenses_next_year)?.total)
   const december = outlookMonths.value.find(m => m.key === `${y}-12`)
-  return { year: y, income, expenses, result: income - expenses, bank: december ? num(december.bank) : null }
+  const pending = pendingOf(y).reduce((sum, p) => sum + num(p.expected), 0)
+  return { year: y, income, expenses, result: income - expenses, pending, bank: december ? num(december.bank) : null }
 }))
 const seriesColors = computed(() => isDark.value ? ['#3987e5', '#d95926'] : ['#2a78d6', '#eb6834'])
 const compact = value => 'CHF ' + new Intl.NumberFormat(intlLocale(locale.value), { notation: 'compact', maximumFractionDigits: 1 }).format(Math.abs(value) < 0.5 ? 0 : value)
@@ -597,7 +604,7 @@ function removeItem(item) {
                   <td class="py-1">
                     <button type="button" class="flex items-center gap-1 hover:underline" :aria-expanded="showIncome" @click="showDetails('income')">
                       <component :is="showIncome ? ChevronDown : ChevronRight" class="h-4 w-4" />
-                      {{ t('steering_outlook_income') }}
+                      {{ t('steering_outlook_income_sure') }}
                     </button>
                   </td>
                   <td v-for="o in outlook" :key="o.year" class="py-1 text-right tabular-nums">
@@ -624,6 +631,23 @@ function removeItem(item) {
                     :class="o.result < 0 ? 'text-[hsl(var(--destructive))]' : 'text-green-700 dark:text-green-400'"
                   >{{ formatCurrency(o.result) }}</td>
                 </tr>
+                <template v-if="hasPending">
+                  <tr class="text-[hsl(var(--muted-foreground))]">
+                    <td class="py-1">
+                      <button type="button" class="flex items-center gap-1 hover:underline" @click="showDetails('pending', year)">
+                        <Plus class="h-4 w-4" />
+                        {{ t('steering_outlook_pending') }}
+                      </button>
+                    </td>
+                    <td v-for="o in outlook" :key="o.year" class="py-1 text-right tabular-nums">
+                      <button type="button" class="tabular-nums hover:underline" @click="showDetails('pending', o.year)">{{ formatCurrency(o.pending) }}</button>
+                    </td>
+                  </tr>
+                  <tr class="text-[hsl(var(--muted-foreground))]">
+                    <td class="py-1">{{ t('steering_outlook_result_pending') }}</td>
+                    <td v-for="o in outlook" :key="o.year" class="py-1 text-right font-medium tabular-nums">{{ formatCurrency(o.result + o.pending) }}</td>
+                  </tr>
+                </template>
                 <template v-if="steering.outlook">
                   <tr class="text-[hsl(var(--muted-foreground))]">
                     <td class="pt-3">{{ t('steering_outlook_bank_today') }}</td>
@@ -794,6 +818,54 @@ function removeItem(item) {
                 </tr>
               </tbody>
             </table>
+          </div>
+
+          <div id="pending-payments" class="scroll-mt-4">
+            <h3 class="mb-1 mt-6 text-sm font-semibold">{{ t('steering_outlook_pending') }}</h3>
+            <p class="mb-3 text-sm text-[hsl(var(--muted-foreground))]">{{ t('steering_pending_desc') }}</p>
+            <p v-if="!pendingPayments.length" class="text-sm text-[hsl(var(--muted-foreground))]">{{ t('steering_pending_none') }}</p>
+            <div v-else class="overflow-x-auto">
+              <table class="w-full text-sm [&_td]:pr-3 [&_th]:pr-3">
+                <thead>
+                  <tr class="border-b text-left text-[hsl(var(--muted-foreground))]">
+                    <th class="pb-2">{{ t('project_kind_project') }}</th>
+                    <th class="pb-2">{{ t('status') }}</th>
+                    <th class="pb-2">{{ t('project_payment_expected_on') }}</th>
+                    <th class="pb-2 text-right">{{ t('steering_open_expected') }}</th>
+                    <th class="pb-2">{{ t('steering_open_people') }}</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[hsl(var(--border))]">
+                  <tr v-for="p in pendingPayments" :key="p.id">
+                    <td class="py-1">
+                      <Link :href="`/projects/${p.id}/report?from=${openYear}-01-01&to=${openYear}-12-31`" class="hover:underline">{{ p.name }}</Link>
+                      <div class="text-xs text-[hsl(var(--muted-foreground))]">{{ p.code }}<template v-if="p.group"> · {{ p.group }}</template><span v-else class="text-amber-700 dark:text-amber-300"> · {{ t('job_no_group') }}</span></div>
+                    </td>
+                    <td class="py-1">{{ t('project_status_' + p.status) }}</td>
+                    <td class="py-1">
+                      <input
+                        type="date"
+                        :value="p.payment_expected_on ?? ''"
+                        :aria-label="t('project_payment_expected_on')"
+                        class="h-8 rounded-md border border-[hsl(var(--input))] bg-transparent px-2 text-sm tabular-nums"
+                        :class="p.sort && p.sort < today ? 'border-[hsl(var(--destructive))] text-[hsl(var(--destructive))]' : ''"
+                        @change="setPaymentDate(p, $event.target.value)"
+                      />
+                    </td>
+                    <td class="py-1 text-right tabular-nums">{{ formatCurrency(p.expected) }}</td>
+                    <td class="py-1 text-xs">
+                      <div v-for="person in p.people" :key="person.name">{{ person.name }} {{ formatCurrency(person.part) }}</div>
+                      <span v-if="!p.people.length" class="text-amber-700 dark:text-amber-300">{{ t('steering_open_nobody') }}</span>
+                    </td>
+                  </tr>
+                  <tr class="font-semibold">
+                    <td class="py-2" colspan="3">{{ t('total') }}</td>
+                    <td class="py-2 text-right tabular-nums">{{ formatCurrency(pendingTotal) }}</td>
+                    <td></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
 
         </CardContent>

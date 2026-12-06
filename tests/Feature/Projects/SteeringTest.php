@@ -167,6 +167,31 @@ class SteeringTest extends TestCase
         $this->assertSame('-600.00', $people['Anna A']['play']);
     }
 
+    public function test_open_jobs_with_a_payment_date_are_listed_apart_and_not_counted(): void
+    {
+        $area = Project::query()->where('code', 'AREA')->first();
+        $this->makeProject('P1', $area)->update(['status' => ProjectStatus::Pipeline, 'expected_amount' => '400.00', 'payment_expected_on' => '2026-12-20']);
+        $this->makeProject('P2', $area)->update(['status' => ProjectStatus::Pipeline, 'expected_amount' => '700.00', 'payment_expected_on' => '2027-02-10']);
+        // Only a billing month, no payment date: not listed.
+        $this->makeProject('P3', $area)->update(['status' => ProjectStatus::Pipeline, 'expected_amount' => '900.00', 'billing_month' => '2026-12-01']);
+        // A quote sent, even with a payment date: not listed.
+        $this->makeProject('Q', $area)->update(['status' => ProjectStatus::Possible, 'expected_amount' => '800.00', 'payment_expected_on' => '2026-12-05']);
+
+        $data = app(SteeringService::class)->forYear($this->organization->id, 2026);
+
+        $this->assertSame(['P1'], array_column($data['pending_payments'], 'code'));
+        $p1 = $data['pending_payments'][0];
+        $this->assertSame('400.00', $p1['expected']);
+        $this->assertSame('2026-12-20', $p1['payment_expected_on']);
+        $this->assertSame('pipeline', $p1['status']);
+        $this->assertSame([['name' => 'Anna A', 'part' => '200.00'], ['name' => 'Ben B', 'part' => '200.00']], $p1['people']);
+        $this->assertSame(['P2'], array_column($data['pending_payments_next_year'], 'code'));
+        $this->assertSame('700.00', $data['pending_payments_next_year'][0]['expected']);
+
+        $this->assertSame(['C'], array_column($data['open_payments'], 'code'), 'The sure payments stay as they are.');
+        $this->assertSame('300.00', collect($data['people'])->keyBy('name')['Anna A']['contribution_expected']);
+    }
+
     public function test_amounts_expected_after_the_year_are_shown_but_not_counted(): void
     {
         $next = $this->makeProject('N', Project::query()->where('code', 'AREA')->first());
