@@ -36,3 +36,7 @@
 ## Nachtrag 2026-12-06: Jahr sichtbar
 
 Die Liste «Offene Aufträge mit Zahlungsdatum» folgt dem Jahresreiter der Karte «Noch offene Zahlungseingänge». Ihre Überschrift nennt das Jahr. Ist sie leer und hat das andere Jahr Einträge, bietet sie den Wechsel mit Betrag an. Ein Klick auf die Beschriftung in der Tabelle öffnet das erste Jahr mit Einträgen.
+
+## Nachtrag 2026-12-06: graue Balken
+
+Das Diagramm «Einnahmen und Ausgaben» unter «Monat für Monat» zeigt die offenen Aufträge mit Zahlungsdatum als dritte, graue Balkenreihe im Monat ihres Zahlungsdatums (Überfälliges im ersten Monat). Sie zählen weiterhin nirgends: nicht im Ergebnis kumuliert, nicht im Bankstand und nicht in der Monatstabelle.

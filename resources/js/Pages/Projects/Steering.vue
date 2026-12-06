@@ -200,11 +200,26 @@ const axisOptions = computed(() => {
     },
   }
 })
+// Open jobs per chart month; a date before the first month counts in it,
+// like everything overdue.
+const pendingByMonth = computed(() => {
+  const first = outlookMonths.value[0]?.key
+  const sums = {}
+  for (const p of [...pendingOf(props.year), ...pendingOf(props.year + 1)]) {
+    if (!p.payment_expected_on) continue
+    let key = String(p.payment_expected_on).slice(0, 7)
+    if (first && key < first) key = first
+    sums[key] = (sums[key] ?? 0) + num(p.expected)
+  }
+  return sums
+})
 const flowChart = computed(() => ({
   labels: outlookMonths.value.map(m => monthLabel(m.key)),
   datasets: [
     { label: t('steering_outlook_income'), data: outlookMonths.value.map(m => num(m.income)), backgroundColor: seriesColors.value[0], borderRadius: 4, borderSkipped: 'bottom', maxBarThickness: 18 },
     { label: t('steering_outlook_expenses'), data: outlookMonths.value.map(m => num(m.expenses)), backgroundColor: seriesColors.value[1], borderRadius: 4, borderSkipped: 'bottom', maxBarThickness: 18 },
+    // Open jobs with a payment date, grey: shown, but counted nowhere (spec 017).
+    ...(hasPending.value ? [{ label: t('steering_outlook_pending'), data: outlookMonths.value.map(m => pendingByMonth.value[m.key] ?? 0), backgroundColor: isDark.value ? '#77766f' : '#b5b4ad', borderRadius: 4, borderSkipped: 'bottom', maxBarThickness: 18 }] : []),
   ],
 }))
 const bankChart = computed(() => ({
