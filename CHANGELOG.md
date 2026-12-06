@@ -323,6 +323,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Git hooks:** run Pint and PHPStan inside the container when the host has no
   PHP, instead of reporting the missing interpreter as a style violation.
 
+## [3.9.0] - 2026-11-15
+
+### Added
+- Provide a shared read-only MCP endpoint at `/mcp` for invoice, expense,
+  profit-and-loss, balance-sheet, and aging queries. Access uses scoped personal
+  bearer tokens and checks current membership and permissions on every request.
+- Make MCP available to self-hosted CE when enabled. Hosted access checks MCP/API
+  entitlements for Team, unexpired Team trials, and eligible legacy Business
+  subscriptions, plus both installation flags. MCP remains disabled by default.
+- Extend public CI coverage for MCP access, reports, and edition boundaries.
+
+### Fixed
+- Keep authorized organization data exports and their settings page accessible
+  after subscription expiry.
+- Keep cumulative balances correct after year-end closing by starting from the
+  latest applicable full opening entry. CHF 2,568 income less CHF 2,500 expenses
+  remains CHF 68 after closing ([#99](https://github.com/Scanix/Gaeld/issues/99)).
+- Carry balances forward once across consecutive closings, filter drafts and
+  out-of-period entries from trial balances, and preserve explicit movement ranges.
+- Refresh affected ledger, dashboard, and report caches, and prevent failed
+  closings from caching balances from rolled-back entries.
+- Use the same corrected posted balance on banking list and detail pages,
+  preserving debit-minus-credit signs and stored balances for unlinked accounts.
+- Default both test configurations to the Sail Redis service and test database
+  15 while preserving explicit CI connection settings.
+
+### Dependencies and security
+- Apply the locked Composer and frontend dependency security updates from main.
+- Update Laravel to `13.40.0` to include the framework advisory fix.
+
+### Validation
+- Add eleven accounting and banking regressions covering closing continuity,
+  historical dates, zero balances, opening selection, trial-balance filters,
+  rollback, banking pages, linked-account signs, and unlinked balances.
+- Record the exact release commit and final suite, staging, static-analysis,
+  build, audit, and packaging results in the published release notes.
+
+### Upgrade notes
+- This release introduces no CE schema migration or automatic rewrite of
+  posted entries. Review later opening entries that already contain inflated
+  balances; the update does not automatically repair their stored amounts.
+- Hosted operators must deploy the EE plan migration and validate the exact
+  CE/EE pairing before enabling MCP. See the [MCP contract](contract/mcp-contract.json)
+  and [configuration guidance](README.md#configuration).
+
+## [3.8.28] - 2026-10-20
+
+### Fixed
+- Reconcile expenses whose bank transaction has no description, using its
+  reference or ID in the accounting description.
+- Convert foreign-currency invoices, credit notes, and expenses into the
+  organization currency, with explicit errors when exchange rates are missing.
+- Preserve booked receivables during foreign invoice settlement, clear rounding
+  remainders on final payments, and post realized exchange differences.
+- Reject ambiguous cross-currency bank matching instead of silently treating
+  the bank amount as a document-currency amount.
+- Display invoice values in their document currency and journal values in the
+  organization currency. Exchange-rate management is available in CE.
+- Exclude test suites and intentional hostile-upload fixtures from release
+  archives while retaining them in Git checkouts; audit tar and zip packaging.
+- Align the staging QA runner with invoice email/reminder actions.
+
+### Dependencies and security
+- Integrate the pending Autoprefixer, Zod, Playwright, Inertia Vue, Vite, and
+  ParaTest updates, including compatible locked transitive updates.
+- Patch Symfony HTTP Foundation and YAML advisories found during release audit.
+
+### Upgrade notes
+- Existing ledger entries remain unchanged. Foreign invoice settlement requires
+  payment-date rates and account `6900` when an exchange difference exists.
+- Automatic bank reconciliation supports matching document/bank/ledger
+  currencies; foreign settlements must be recorded separately.
+- Impact Accounting remains excluded from this release.
+
 ## [3.8.27] - 2026-10-08
 
 ### Fixed

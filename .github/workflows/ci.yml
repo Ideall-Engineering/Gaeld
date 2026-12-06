@@ -32,6 +32,7 @@ jobs:
 
       - name: Audit clean CE artifact
         run: |
+          bash ./scripts/qa/test-ce-artifact.sh
           git archive --format=tar.gz --output=/tmp/gaeld-ce.tar.gz HEAD
           ./scripts/qa/check-ce-artifact.sh /tmp/gaeld-ce.tar.gz
 
@@ -102,7 +103,7 @@ jobs:
           - name: 'Feature (Group 1)'
             test-paths: 'tests/Feature/Accounting tests/Feature/Migration tests/Feature/Console'
           - name: 'Feature (Group 2)'
-            test-paths: 'tests/Feature/Organizations tests/Feature/Invoicing tests/Feature/Api tests/Feature/Reporting tests/Feature/Expenses tests/Feature/Banking tests/Feature/Users tests/Feature/Payroll tests/Feature/Contacts tests/Feature/Auth tests/Feature/Assets tests/Feature/Seeders tests/Feature/Security tests/Feature/Dashboard tests/Feature/Billing tests/Feature/SaasAdmin'
+            test-paths: 'tests/Feature/Organizations tests/Feature/Invoicing tests/Feature/Api tests/Feature/Mcp tests/Feature/Reporting tests/Feature/Expenses tests/Feature/Banking tests/Feature/Users tests/Feature/Payroll tests/Feature/Contacts tests/Feature/Auth tests/Feature/Assets tests/Feature/Seeders tests/Feature/Security tests/Feature/Dashboard tests/Feature/Billing tests/Feature/SaasAdmin'
           - name: 'Feature (Group 3) & Modules'
             test-paths: 'tests/Feature/Automation tests/Feature/EditionBoundary tests/Feature/Http tests/Feature/Plugins tests/Feature/Projects tests/Feature/OfferPlanDefinitionTest.php tests/Feature/NotificationMailContentTest.php tests/Feature/OrganizationCommunicationsTest.php plugins/accountant-api/tests'
           # Non-Feature suites
