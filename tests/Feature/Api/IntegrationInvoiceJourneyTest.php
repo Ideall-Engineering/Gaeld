@@ -48,8 +48,9 @@ class IntegrationInvoiceJourneyTest extends SecurityTestCase
         ];
         $draft = $this->postJson('/api/v1/invoices/upsert', $payload)->assertCreated()
             ->assertJsonPath('data.lines.0.vat_rate_id', $vat['id'])->json('data.id');
-        $this->postJson('/api/v1/invoices/upsert', [...$payload, 'delivery_reference' => 'DEL-7'])
-            ->assertOk()->assertJsonPath('data.id', $draft)->assertJsonPath('data.customer_reference', 'UNIT-3')
+        $updated = $this->postJson('/api/v1/invoices/upsert', [...$payload, 'delivery_reference' => 'DEL-7']);
+        $this->assertSame(200, $updated->status(), (string) $updated->getContent());
+        $updated->assertJsonPath('data.id', $draft)->assertJsonPath('data.customer_reference', 'UNIT-3')
             ->assertJsonPath('data.delivery_reference', 'DEL-7');
         $path = '/api/v1/invoices/'.$draft;
         $pdf = $this->get($path.'/pdf')->assertOk()->assertHeader('Content-Type', 'application/pdf');
