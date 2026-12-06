@@ -52,3 +52,7 @@ Die Spalte «Zahlung erwartet» und ihr Jahresfilter lesen nur noch das Feld Zah
 
 Der Jahresfilter im Spaltenkopf «Zahlung erwartet» entfällt, die Spalte sortiert nur noch. Stattdessen filtert das Jahr oben auf der Seite auch die Aufträge: Ein Auftrag mit Zahlungsdatum erscheint nur im Jahr seines Zahlungsdatums, ausser er hat Buchungen im gewählten Jahr (sie zählen in Ertrag und Ausgaben oben). Aufträge ohne Zahlungsdatum erscheinen in jedem Jahr. Das Datum steht zweistellig, zum Beispiel 01.12.2027.
 
+
+## Nachtrag 2026-12-06: Totalzeile
+
+Unter den Projekten steht eine Zeile «Total» mit der Zahl der gezeigten Aufträge, Netto und «erwartet», summiert über die gezeigten Projekte. Sie folgt damit dem Jahr oben und allen Filtern. Bei nur einem Projekt entfällt sie.

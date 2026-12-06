@@ -214,6 +214,12 @@ const groups = computed(() => {
 })
 
 const totals = computed(() => props.overview?.totals ?? { revenue: 0, expenses: 0, net: 0 })
+// Sum of the projects shown, so it follows the year and every filter.
+const shownTotal = computed(() => groups.value.reduce((s, g) => ({
+  jobs: s.jobs + g.jobs.length,
+  net: s.net + g.sum.net,
+  expected: s.expected + g.sum.expected,
+}), { jobs: 0, net: 0, expected: 0 }))
 const totalMargin = computed(() => margin(totals.value))
 const money = value => (value === null || value === undefined || Number(value) === 0 ? '' : formatCurrency(value))
 
@@ -499,6 +505,21 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
               </tr>
             </tbody>
           </table>
+        </div>
+      </Card>
+      <Card v-if="groups.length > 1" data-testid="jobs-total">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+          <div class="flex items-center gap-2">
+            <span class="font-semibold">{{ t('total') }}</span>
+            <span class="text-xs text-[hsl(var(--muted-foreground))]">{{ t('job_count', { count: shownTotal.jobs }) }}</span>
+          </div>
+          <div class="flex items-center gap-4 text-sm tabular-nums">
+            <span class="text-[hsl(var(--muted-foreground))]">{{ t('project_net') }}</span>
+            <span class="font-semibold" :class="shownTotal.net < 0 ? 'text-[hsl(var(--destructive))]' : ''">{{ formatCurrency(shownTotal.net) }}</span>
+            <span v-if="shownTotal.expected" class="text-xs text-[hsl(var(--muted-foreground))]">{{ t('job_expected_hint', { amount: formatCurrency(shownTotal.expected) }) }}</span>
+            <!-- Keeps the amounts in line with the project rows above. -->
+            <Button v-if="can.manage" size="sm" variant="outline" class="invisible" aria-hidden="true" tabindex="-1"><Plus class="mr-1 h-3 w-3" /> {{ t('project') }}</Button>
+          </div>
         </div>
       </Card>
     </div>
