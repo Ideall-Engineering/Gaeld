@@ -75,23 +75,37 @@ class InvoiceWebhookLifecycleTest extends SecurityTestCase
         $post("{$base}/{$invoice->id}/{$paymentRoute}", [
             'amount' => '10.00', 'payment_method' => 'bank', 'payment_date' => '2026-03-16', 'bank_account_code' => '1020',
         ]);
-        $post("{$base}/{$invoice->id}/cancel");
+        // Ideall: an invoice with a payment is settled by a credit note, so
+        // cancelling it is refused and no cancellation event goes out.
         if ($api) {
-            $this->postJson("{$base}/{$invoice->id}/cancel")->assertSuccessful();
+            $this->postJson("{$base}/{$invoice->id}/cancel")->assertForbidden();
         } else {
             $this->post("{$base}/{$invoice->id}/cancel")->assertForbidden();
         }
 
-        $calls = WebhookCall::all()->keyBy('event');
-        $this->assertEqualsCanonicalizing(self::EVENTS, $calls->keys()->all());
-        $this->assertDatabaseCount('webhook_calls', 4);
-        Queue::assertPushed(DispatchWebhookJob::class, 4);
+        $calls = WebhookCall::where('payload->invoice_id', $invoice->id)->get()->keyBy('event');
+        $this->assertEqualsCanonicalizing(['invoice.created', 'invoice.finalized', 'invoice.payment_recorded'], $calls->keys()->all());
         foreach ($calls as $event => $call) {
             $this->assertSame($event, $call->payload['event']);
             $this->assertSame($invoice->id, $call->payload['invoice_id']);
             $this->assertSame($this->orgA->id, $call->payload['organization_id']);
             $this->assertTrue(Str::isUuid($call->payload['event_id']));
         }
+
+        // An invoice without payments is cancelled and reports it.
+        $post($base, [
+            'customer_id' => $api ? $customer->uuid : $customer->id,
+            'issue_date' => '2026-03-11', 'due_date' => '2026-03-31', 'currency' => 'CHF',
+            'lines' => [['description' => 'Second service', 'quantity' => 1, 'unit_price' => 50]],
+        ]);
+        $second = Invoice::whereKeyNot($invoice->id)->sole();
+        $post("{$base}/{$second->id}/finalize");
+        $post("{$base}/{$second->id}/cancel");
+        $cancelled = WebhookCall::where('event', 'invoice.cancelled')->sole();
+        $this->assertSame($second->id, $cancelled->payload['invoice_id']);
+
+        $this->assertDatabaseCount('webhook_calls', 6);
+        Queue::assertPushed(DispatchWebhookJob::class, 6);
         $this->assertSame(InvoicePayment::sole()->id, $calls['invoice.payment_recorded']->payload['payment_id']);
     }
 

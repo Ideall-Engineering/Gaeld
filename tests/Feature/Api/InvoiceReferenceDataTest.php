@@ -62,8 +62,12 @@ class InvoiceReferenceDataTest extends SecurityTestCase
         $this->withToken($token)->getJson('/api/v1/invoice-catalog-items')->assertForbidden();
         Auth::forgetGuards();
         $token = $this->token($type, [Permission::InvoicingView->value]);
-        $this->withToken($token)->getJson('/api/v1/vat-rates')->assertForbidden();
+        // Ideall lets invoice and quote tokens read VAT rates, since their lines name them.
+        $this->withToken($token)->getJson('/api/v1/vat-rates')->assertOk();
         $this->getJson('/api/v1/invoice-catalog-items?per_page=0')->assertUnprocessable();
+        Auth::forgetGuards();
+        $token = $this->token($type, [Permission::ContactsView->value]);
+        $this->withToken($token)->getJson('/api/v1/vat-rates')->assertForbidden();
     }
 
     /** @param list<string> $abilities */
