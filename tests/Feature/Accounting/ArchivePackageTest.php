@@ -399,9 +399,12 @@ class ArchivePackageTest extends TestCase
         $this->assertTrue(app(ArchivePackageService::class)->verify($package)['valid']);
     }
 
-    public function test_posted_entries_and_lines_are_immutable_even_through_raw_queries(): void
+    public function test_archived_entries_and_lines_are_immutable_even_through_raw_queries(): void
     {
+        // Ideall amends posted entries of an open year in the application;
+        // the database guard holds once an entry is archived.
         $entry = JournalEntry::where('reference', 'OPEN')->firstOrFail();
+        DB::table('journal_entries')->where('id', $entry->id)->update(['archived_at' => now()]);
         $line = $entry->lines()->firstOrFail();
         foreach ([
             fn () => DB::table('journal_entries')->where('id', $entry->id)->update(['description' => 'tampered']),
