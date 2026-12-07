@@ -57,15 +57,16 @@ class IntegrationInvoiceJourneyTest extends SecurityTestCase
         $this->assertStringStartsWith('%PDF-', $pdf->getContent());
         $this->postJson($path.'/finalize')->assertSuccessful();
         $this->postJson($path.'/record-payment', ['amount' => '20.00', 'payment_method' => 'bank', 'payment_date' => '2026-11-24', 'bank_account_code' => '1020'])->assertSuccessful();
-        $this->postJson($path.'/cancel')->assertSuccessful();
+        // An invoice with a payment is not cancelled (Ideall rule): no cancelled event.
+        $this->postJson($path.'/cancel')->assertForbidden();
 
-        Queue::assertPushed(DispatchWebhookJob::class, 4);
+        Queue::assertPushed(DispatchWebhookJob::class, 3);
         $calls = WebhookCall::where('webhook_id', $subscriber->id)->get();
-        $this->assertEqualsCanonicalizing($events, $calls->pluck('event')->all());
+        $this->assertEqualsCanonicalizing(array_slice($events, 0, 3), $calls->pluck('event')->all());
         foreach ($calls as $call) {
             (new DispatchWebhookJob($call))->withFakeQueueInteractions()->handle();
         }
-        Http::assertSentCount(4);
+        Http::assertSentCount(3);
         foreach (Http::recorded() as [$request]) {
             $payload = json_decode($request->body(), true, flags: JSON_THROW_ON_ERROR);
             $this->assertSame($draft, $payload['invoice_id']);
