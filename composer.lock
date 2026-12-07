@@ -5847,16 +5847,16 @@
         },
         {
             "name": "sprain/swiss-qr-bill",
-            "version": "v5.5",
+            "version": "v5.3.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/sprain/php-swiss-qr-bill.git",
-                "reference": "0c0d9db047abfcf31e6cb5710b7caaa70e8c6de9"
+                "reference": "e139c4287bb55ceefc13b2773a0383c01a61c69e"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/sprain/php-swiss-qr-bill/zipball/0c0d9db047abfcf31e6cb5710b7caaa70e8c6de9",
-                "reference": "0c0d9db047abfcf31e6cb5710b7caaa70e8c6de9",
+                "url": "https://api.github.com/repos/sprain/php-swiss-qr-bill/zipball/e139c4287bb55ceefc13b2773a0383c01a61c69e",
+                "reference": "e139c4287bb55ceefc13b2773a0383c01a61c69e",
                 "shasum": ""
             },
             "require": {
@@ -5864,7 +5864,7 @@
                 "ext-bcmath": "*",
                 "ext-dom": "*",
                 "kmukku/php-iso11649": "^1.5",
-                "php": "~8.1.0|~8.2.0|~8.3.0|~8.4.0|~8.5.0|~8.6.0",
+                "php": "~8.1.0|~8.2.0|~8.3.0|~8.4.0|~8.5.0",
                 "symfony/intl": "^6.3|^7.0|^8.0",
                 "symfony/polyfill-intl-icu": "^1.23",
                 "symfony/polyfill-mbstring": "^1.30",
@@ -5903,7 +5903,7 @@
             "description": "A PHP library to create Swiss QR bills",
             "support": {
                 "issues": "https://github.com/sprain/php-swiss-qr-bill/issues",
-                "source": "https://github.com/sprain/php-swiss-qr-bill/tree/v5.5"
+                "source": "https://github.com/sprain/php-swiss-qr-bill/tree/v5.3.1"
             },
             "funding": [
                 {
@@ -5911,7 +5911,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-11-22T15:48:14+00:00"
+            "time": "2026-09-29T08:48:18+00:00"
         },
         {
             "name": "stripe/stripe-php",
@@ -10428,26 +10428,26 @@
         },
         {
             "name": "tecnickcom/tcpdf",
-            "version": "7.0.29",
+            "version": "7.0.24",
             "source": {
                 "type": "git",
                 "url": "https://github.com/tecnickcom/TCPDF.git",
-                "reference": "94769d9da4a9e4304887e8826913c919a59deaa2"
+                "reference": "c2db7d8c890d6d1843287282c7e750b12b4566bc"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/tecnickcom/TCPDF/zipball/94769d9da4a9e4304887e8826913c919a59deaa2",
-                "reference": "94769d9da4a9e4304887e8826913c919a59deaa2",
+                "url": "https://api.github.com/repos/tecnickcom/TCPDF/zipball/c2db7d8c890d6d1843287282c7e750b12b4566bc",
+                "reference": "c2db7d8c890d6d1843287282c7e750b12b4566bc",
                 "shasum": ""
             },
             "require": {
                 "ext-curl": "*",
                 "php": ">=8.2",
-                "tecnickcom/tc-lib-pdf": "^8.90"
+                "tecnickcom/tc-lib-pdf": "^8.84"
             },
             "require-dev": {
-                "carthage-software/mago": "1.64.0",
-                "pdepend/pdepend": "^3.1",
+                "carthage-software/mago": "1.60.1",
+                "pdepend/pdepend": "^3.0",
                 "phpunit/phpunit": "^11.5 || ^12.5 || ^13.4"
             },
             "suggest": {
@@ -10495,7 +10495,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-05T11:22:38+00:00"
+            "time": "2026-11-15T15:24:01+00:00"
         },
         {
             "name": "tijsverkoyen/css-to-inline-styles",

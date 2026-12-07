@@ -48,12 +48,12 @@ class IntegrationInvoiceJourneyTest extends SecurityTestCase
         ];
         $draft = $this->postJson('/api/v1/invoices/upsert', $payload)->assertCreated()
             ->assertJsonPath('data.lines.0.vat_rate_id', $vat['id'])->json('data.id');
-        $updated = $this->postJson('/api/v1/invoices/upsert', [...$payload, 'delivery_reference' => 'DEL-7']);
-        $this->assertSame(200, $updated->status(), (string) $updated->getContent());
-        $updated->assertJsonPath('data.id', $draft)->assertJsonPath('data.customer_reference', 'UNIT-3')
+        $this->postJson('/api/v1/invoices/upsert', [...$payload, 'delivery_reference' => 'DEL-7'])
+            ->assertOk()->assertJsonPath('data.id', $draft)->assertJsonPath('data.customer_reference', 'UNIT-3')
             ->assertJsonPath('data.delivery_reference', 'DEL-7');
         $path = '/api/v1/invoices/'.$draft;
-        $pdf = $this->get($path.'/pdf')->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        // A draft renders through the preview; /pdf waits for a finalised invoice.
+        $pdf = $this->get($path.'/pdf/preview')->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $this->assertStringStartsWith('%PDF-', $pdf->getContent());
         $this->postJson($path.'/finalize')->assertSuccessful();
         $this->postJson($path.'/record-payment', ['amount' => '20.00', 'payment_method' => 'bank', 'payment_date' => '2026-11-24', 'bank_account_code' => '1020'])->assertSuccessful();
