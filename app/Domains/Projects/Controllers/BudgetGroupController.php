@@ -3,10 +3,12 @@
 namespace App\Domains\Projects\Controllers;
 
 use App\Domains\Organizations\Services\CurrentOrganization;
+use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\Enums\ProjectKind;
 use App\Domains\Projects\Models\BudgetGroup;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Requests\BudgetGroupRequest;
+use App\Domains\Projects\Services\GeneralCostsService;
 use App\Domains\Projects\Services\PlanActualService;
 use App\Domains\Projects\Services\ProjectJournalService;
 use App\Http\Controllers\Concerns\AnswersApiCalls;
@@ -34,7 +36,7 @@ class BudgetGroupController extends Controller
     {
         $this->authorize('viewAny', Project::class);
 
-        return redirect()->to(route('projects.index', ['year' => $this->year($request)]).'#general-costs');
+        return redirect()->route('projects.general-costs', ['year' => $this->year($request)]);
     }
 
     public function store(BudgetGroupRequest $request, CurrentOrganization $currentOrg): RedirectResponse
@@ -86,18 +88,24 @@ class BudgetGroupController extends Controller
      * jobs page (spec 010). Lines that sit with a customer job are marked,
      * as the actual leaves them out.
      */
-    public function lines(BudgetGroup $budgetGroup, ProjectJournalService $journal, CurrentOrganization $currentOrg): JsonResponse
+    public function lines(BudgetGroup $budgetGroup, ProjectJournalService $journal, GeneralCostsService $general, CurrentOrganization $currentOrg): JsonResponse
     {
         $this->authorize('viewAny', Project::class);
 
         $accountIds = $budgetGroup->accounts()->pluck('accounts.id')->map(fn ($id) => (int) $id)->flip();
         $projects = Project::query()->get(['id', 'name', 'kind'])->keyBy('id');
+        $people = Employee::query()->get(['id', 'first_name', 'last_name'])
+            ->mapWithKeys(fn (Employee $e) => [$e->id => trim("{$e->first_name} {$e->last_name}")]);
 
-        $rows = collect($journal->forYear($currentOrg->id(), (int) $budgetGroup->year))
+        $year = (int) $budgetGroup->year;
+        // Where each line counts: in the block, or at a job, person or acquisition.
+        $once = $general->forPeriod($currentOrg->id(), $year, "{$year}-01-01", "{$year}-12-31")['lines'];
+
+        $rows = collect($journal->forYear($currentOrg->id(), $year))
             ->filter(fn (array $row) => $accountIds->has($row['account']['id']))
             ->sortBy([['date', 'desc'], ['line_id', 'desc']])
-            ->map(function (array $row) use ($projects): array {
-                /** @var array<int, array{project_id: int|null, share: numeric-string}> $allocations */
+            ->map(function (array $row) use ($projects, $people, $once): array {
+                /** @var array<int, array{project_id: int|null, employee_id: string|null, share: numeric-string}> $allocations */
                 $allocations = $row['allocations'];
                 $jobs = [];
                 $atJobs = '0';
@@ -109,6 +117,16 @@ class BudgetGroupController extends Controller
                     }
                 }
                 $amount = Money::negate($row['net']);
+                // Where the line sits now, in words: job or group, person, share.
+                $assigned = array_map(function (array $a) use ($projects, $people): string {
+                    $parts = array_filter([
+                        $a['project_id'] !== null ? $projects->get($a['project_id'])?->name : null,
+                        $a['employee_id'] !== null ? $people->get($a['employee_id']) : null,
+                    ]);
+                    $label = implode(' · ', $parts);
+
+                    return (float) $a['share'] === 100.0 ? $label : $label.' '.(float) $a['share'].' %';
+                }, $allocations);
 
                 return [
                     'line_id' => $row['line_id'],
@@ -118,11 +136,20 @@ class BudgetGroupController extends Controller
                     'document_url' => $row['document_url'],
                     'description' => $row['description'],
                     'account' => $row['account']['code'],
+                    'account_name' => $row['account']['name'],
+                    // As booked, for the allocation dialog of the line.
+                    'debit' => $row['debit_account'] === $row['account']['code'] ? $row['amount'] : '0',
+                    'credit' => $row['debit_account'] === $row['account']['code'] ? '0' : $row['amount'],
+                    'allocations' => $allocations,
+                    'assigned' => array_values($assigned),
                     'counter' => $row['debit_account'] === $row['account']['code'] ? $row['credit_account'] : $row['debit_account'],
                     // Cost positive, as the block's actual counts it; the part
                     // at customer jobs is not in the actual.
                     'amount' => $amount,
                     'at_jobs' => Money::round(bcdiv(bcmul($amount, $atJobs, 6), '100', 6)),
+                    // What stays in the block; the rest counts elsewhere.
+                    'in_block' => $once[$row['line_id']]['in_block'] ?? $amount,
+                    'at_acquisitions' => $once[$row['line_id']]['at_acquisitions'] ?? '0.00',
                     'jobs' => array_values($jobs),
                 ];
             })

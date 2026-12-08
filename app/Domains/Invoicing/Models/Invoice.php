@@ -8,7 +8,9 @@ use App\Domains\Contacts\Models\ContactPerson;
 use App\Domains\Invoicing\Enums\InvoiceStatus;
 use App\Domains\Invoicing\Enums\InvoiceTaxTreatment;
 use App\Domains\Invoicing\Enums\InvoiceType;
+use App\Domains\Invoicing\Models\Concerns\AddressesCustomer;
 use App\Domains\Organizations\Models\Organization;
+use App\Domains\Projects\Services\InvoiceJobStatusService;
 use App\Support\Money;
 use App\Support\Traits\Auditable;
 use App\Support\Traits\BelongsToOrganization;
@@ -62,11 +64,12 @@ use Laravel\Scout\Searchable;
  * @property-read Organization $organization
  * @property-read Collection<int, InvoiceLine> $lines
  * @property-read Collection<int, InvoicePayment> $payments
+ * @property-read Collection<int, InvoiceInstallment> $installments
  */
 class Invoice extends Model
 {
     /** @use HasFactory<InvoiceFactory> */
-    use Auditable, BelongsToOrganization, HasFactory, HasUuids, Searchable, SoftDeletes;
+    use AddressesCustomer, Auditable, BelongsToOrganization, HasFactory, HasUuids, Searchable, SoftDeletes;
 
     /**
      * Always eager-load the customer + organization to avoid N+1 in lists
@@ -110,6 +113,19 @@ class Invoice extends Model
         'archived_at',
     ];
 
+    /**
+     * The job of an invoice follows it as it is sent, paid or reopened
+     * (see InvoiceJobStatusService).
+     */
+    protected static function booted(): void
+    {
+        static::updated(function (self $invoice): void {
+            if ($invoice->wasChanged('status')) {
+                app(InvoiceJobStatusService::class)->statusChanged($invoice, $invoice->getOriginal('status'));
+            }
+        });
+    }
+
     protected function casts(): array
     {
         return [
@@ -148,18 +164,35 @@ class Invoice extends Model
         return $this->belongsTo(ContactPerson::class);
     }
 
-    /**
-     * @return array{name: string, email: string|null, address: string|null, postal_code: string|null, city: string|null, country: string, country_name?: string|null, salutation?: string|null, vat_number: string|null, contact_person?: array{name: string, department: string|null, position: string|null, email: string|null}}|null
-     */
-    public function customerDetailsForDocument(): ?array
+    public function isDraftDocument(): bool
     {
-        return $this->customer_snapshot ?? $this->customer?->toInvoiceSnapshot($this->contactPerson);
+        return $this->status === InvoiceStatus::Draft;
     }
 
     /** @return BelongsTo<JournalEntry, $this> */
     public function journalEntry(): BelongsTo
     {
         return $this->belongsTo(JournalEntry::class);
+    }
+
+    /**
+     * Every journal entry this invoice posted: one per finalization
+     * ({number}, {number}-v2, ...) and the reversal of each (REV-...).
+     *
+     * @return Builder<JournalEntry>
+     */
+    public function ledgerEntries(): Builder
+    {
+        $number = (string) $this->number;
+
+        return JournalEntry::query()
+            ->where('organization_id', $this->organization_id)
+            ->where(function (Builder $query) use ($number): void {
+                foreach (['', 'REV-'] as $prefix) {
+                    $query->orWhere('reference', $prefix.$number)
+                        ->orWhere('reference', 'like', addcslashes($prefix.$number, '%_\\').'-v%');
+                }
+            });
     }
 
     /** @return HasMany<InvoiceLine, $this> */
@@ -173,6 +206,19 @@ class Invoice extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(InvoicePayment::class);
+    }
+
+    /** @return HasMany<InvoiceInstallment, $this> */
+    public function installments(): HasMany
+    {
+        return $this->hasMany(InvoiceInstallment::class)->orderBy('position');
+    }
+
+    public function hasPaymentPlan(): bool
+    {
+        return $this->relationLoaded('installments')
+            ? $this->installments->isNotEmpty()
+            : $this->installments()->exists();
     }
 
     /** @return BelongsTo<self, $this> */
@@ -215,6 +261,40 @@ class Invoice extends Model
             Money::subtract($amount, $tolerance),
             Money::add($amount, $tolerance),
         ]);
+    }
+
+    /**
+     * Invoices whose open amount (total less what is settled) lies within
+     * $tolerance of $amount, so a second instalment finds its invoice too.
+     *
+     * @param  Builder<static>  $query
+     * @return Builder<static>
+     */
+    public function scopeByOpenAmountRange(Builder $query, string $amount, string $tolerance): Builder
+    {
+        $range = [Money::subtract($amount, $tolerance), Money::add($amount, $tolerance)];
+
+        // Spec 013: the amount of one rate of a payment plan counts too.
+        return $query->where(fn (Builder $inner) => $inner
+            ->whereRaw(
+                '(invoices.total - (SELECT COALESCE(SUM(invoice_payments.amount), 0) FROM invoice_payments WHERE invoice_payments.invoice_id = invoices.id)) BETWEEN ? AND ?',
+                $range,
+            )
+            ->orWhereHas('installments', fn (Builder $rates) => $rates->whereBetween('amount', $range)));
+    }
+
+    /**
+     * The invoice a QR reference stands for: its own, or that of one of its
+     * rates (spec 013).
+     *
+     * @param  Builder<static>  $query
+     * @return Builder<static>
+     */
+    public function scopeWithQrReference(Builder $query, string $reference): Builder
+    {
+        return $query->where(fn (Builder $inner) => $inner
+            ->where('qr_reference', $reference)
+            ->orWhereHas('installments', fn (Builder $rates) => $rates->where('qr_reference', $reference)));
     }
 
     /**

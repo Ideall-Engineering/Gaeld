@@ -308,8 +308,7 @@ class AllocationEditAnyStateTest extends TestCase
     {
         $entry = $this->postSimpleEntry();
         $this->putAllocations($entry, [
-            ['id' => $this->lineOn($entry, $this->expense->id)->id, 'allocations' => [['project_id' => $this->alpha->id, 'share' => 100]]],
-            ['id' => $this->lineOn($entry, $this->bank->id)->id, 'allocations' => [['project_id' => $this->beta->id, 'share' => 100]]],
+            ['id' => $this->lineOn($entry, $this->expense->id)->id, 'allocations' => [['project_id' => $this->alpha->id, 'share' => 50], ['project_id' => $this->beta->id, 'share' => 50]]],
         ]);
 
         $this->actAsOrg()->get('/accounting/journal-entries')

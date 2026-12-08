@@ -2,9 +2,12 @@
 
 namespace App\Http\Middleware\Api;
 
+use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Api\Exceptions\ApiIdempotencyConflictException;
 use App\Domains\Api\Models\PersonalAccessToken;
 use App\Domains\Api\Services\ApiIdempotencyService;
+use App\Domains\Invoicing\Models\Invoice;
+use App\Domains\Invoicing\Models\InvoicePayment;
 use App\Domains\Organizations\Services\CurrentOrganization;
 use Closure;
 use Illuminate\Http\JsonResponse;
@@ -105,6 +108,36 @@ class HandleApiIdempotency
             ], true);
     }
 
+    /**
+     * An invoice reverted to draft and finalized again goes through the same
+     * calls a second time; those are new requests, not retries. Finalizing
+     * opens a new posting after each reversal, every other call acts on the
+     * current posting, so a retry within one round still replays.
+     */
+    private function invoiceRound(Request $request, Invoice $invoice): string
+    {
+        $reversals = $invoice->ledgerEntries()->where('reference', 'like', 'REV-%')->count();
+
+        if ($request->route()?->getName() === 'api.invoices.finalize') {
+            return 'round'.$reversals;
+        }
+
+        // Written off, taken back and written off again with the same reason
+        // is a second write-off; its entries (WO-, REV-WO-) tell them apart.
+        // A plain retry then meets a settled invoice and is refused.
+        if ($request->route()?->getName() === 'api.invoices.write-off') {
+            $writeOffs = JournalEntry::query()
+                ->where('organization_id', $invoice->organization_id)
+                ->where(fn ($q) => $q->where('reference', 'like', 'WO-'.addcslashes((string) $invoice->number, '%_\\').'-%')
+                    ->orWhere('reference', 'like', 'REV-WO-'.addcslashes((string) $invoice->number, '%_\\').'-%'))
+                ->count();
+
+            return 'round'.($invoice->ledgerEntries()->count() - $reversals).':wo'.$writeOffs;
+        }
+
+        return 'round'.($invoice->ledgerEntries()->count() - $reversals);
+    }
+
     private function fallbackReference(Request $request): string
     {
         foreach (['reference', 'number', 'external_reference'] as $field) {
@@ -131,7 +164,18 @@ class HandleApiIdempotency
             }
         }
 
+        // A payment of the invoice belongs to the key too: removing or
+        // redating two payments the same way are two changes, not a retry.
+        $payment = collect($request->route()?->parameters() ?? [])->first(fn ($p) => $p instanceof InvoicePayment);
+        if ($payment instanceof InvoicePayment) {
+            $content = $payment->id.':'.$content;
+        }
+
         foreach ($request->route()?->parameters() ?? [] as $parameter) {
+            if ($parameter instanceof Invoice) {
+                return $parameter->id.':'.$this->invoiceRound($request, $parameter).':'.$content;
+            }
+
             if (is_object($parameter) && isset($parameter->id)) {
                 return $parameter->id.':'.$content;
             }

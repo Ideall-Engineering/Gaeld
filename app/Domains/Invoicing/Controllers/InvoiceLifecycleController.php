@@ -8,8 +8,10 @@ use App\Domains\Invoicing\Actions\DuplicateInvoiceAction;
 use App\Domains\Invoicing\Actions\FinalizeInvoiceAction;
 use App\Domains\Invoicing\Actions\PurgeInvoiceAction;
 use App\Domains\Invoicing\Actions\RecordPaymentAction;
+use App\Domains\Invoicing\Actions\RemoveInvoicePaymentAction;
 use App\Domains\Invoicing\Actions\RevertInvoiceToDraftAction;
 use App\Domains\Invoicing\Actions\UpdatePaymentDateAction;
+use App\Domains\Invoicing\Actions\WriteOffInvoiceRemainderAction;
 use App\Domains\Invoicing\DTOs\RecordPaymentData;
 use App\Domains\Invoicing\Exceptions\InvalidInvoiceStateException;
 use App\Domains\Invoicing\Exceptions\InvalidPaymentException;
@@ -18,11 +20,14 @@ use App\Domains\Invoicing\Models\InvoicePayment;
 use App\Domains\Invoicing\Notifications\InvoicePaymentRecordedNotification;
 use App\Domains\Invoicing\Requests\RecordPaymentRequest;
 use App\Domains\Invoicing\Requests\UpdatePaymentDateRequest;
+use App\Domains\Invoicing\Requests\WriteOffInvoiceRemainderRequest;
+use App\Domains\Invoicing\Services\InvoiceAccountingService;
 use App\Domains\Organizations\Enums\Permission;
 use App\Http\Controllers\Concerns\HandlesFlashErrorResponses;
 use App\Http\Controllers\Controller;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Notification;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -33,7 +38,7 @@ class InvoiceLifecycleController extends Controller
 {
     use HandlesFlashErrorResponses;
 
-    public function finalize(Invoice $invoice, FinalizeInvoiceAction $action): RedirectResponse
+    public function finalize(Request $request, Invoice $invoice, FinalizeInvoiceAction $action): RedirectResponse
     {
         $this->authorize('finalize', $invoice);
 
@@ -43,11 +48,13 @@ class InvoiceLifecycleController extends Controller
             return $this->backWithError($e);
         }
 
-        return redirect()->route('invoices.show', $invoice)
-            ->with('success', __('app.invoice_finalized'));
+        // From the invoice list the user stays on the list.
+        $target = $request->boolean('stay') ? back() : redirect()->route('invoices.show', $invoice);
+
+        return $target->with('success', __('app.invoice_finalized'));
     }
 
-    public function cancel(Invoice $invoice, CancelInvoiceAction $action): RedirectResponse
+    public function cancel(Request $request, Invoice $invoice, CancelInvoiceAction $action): RedirectResponse
     {
         $this->authorize('cancel', $invoice);
 
@@ -57,13 +64,21 @@ class InvoiceLifecycleController extends Controller
             return $this->backWithError($e);
         }
 
-        return redirect()->route('invoices.show', $invoice)
-            ->with('success', __('app.invoice_cancelled'));
+        // From the invoice list the user stays on the list.
+        $target = $request->boolean('stay') ? back() : redirect()->route('invoices.show', $invoice);
+
+        return $target->with('success', __('app.invoice_cancelled'));
     }
 
-    public function revertToDraft(Invoice $invoice, RevertInvoiceToDraftAction $action): RedirectResponse
-    {
+    public function revertToDraft(
+        Invoice $invoice,
+        RevertInvoiceToDraftAction $action,
+        InvoiceAccountingService $accounting,
+    ): RedirectResponse {
         $this->authorize('revertToDraft', $invoice);
+
+        $postedOn = $invoice->journalEntry?->date->toDateString();
+        $settled = $postedOn !== null && $accounting->correctionDate($invoice->organization_id, $postedOn) !== $postedOn;
 
         try {
             $action->execute($invoice);
@@ -72,7 +87,7 @@ class InvoiceLifecycleController extends Controller
         }
 
         return redirect()->route('invoices.edit', $invoice)
-            ->with('success', __('app.invoice_reverted_to_draft'));
+            ->with('success', __($settled ? 'app.invoice_reverted_to_draft_settled_period' : 'app.invoice_reverted_to_draft'));
     }
 
     public function recordPayment(RecordPaymentRequest $request, Invoice $invoice, RecordPaymentAction $action): RedirectResponse
@@ -119,6 +134,42 @@ class InvoiceLifecycleController extends Controller
 
         return redirect()->route('invoices.show', $invoice)
             ->with('success', __('app.payment_date_updated'));
+    }
+
+    public function writeOff(
+        WriteOffInvoiceRemainderRequest $request,
+        Invoice $invoice,
+        WriteOffInvoiceRemainderAction $action,
+    ): RedirectResponse {
+        $validated = $request->validated();
+
+        try {
+            $action->execute($invoice, $validated['date'], $validated['reason']);
+        } catch (\DomainException $e) {
+            return $this->backWithError($e);
+        } catch (ModelNotFoundException) {
+            return $this->backWithError(__('app.account_not_found', ['code' => '3900']));
+        }
+
+        return redirect()->route('invoices.show', $invoice)
+            ->with('success', __('app.write_off_recorded'));
+    }
+
+    public function removePayment(
+        Invoice $invoice,
+        InvoicePayment $payment,
+        RemoveInvoicePaymentAction $action,
+    ): RedirectResponse {
+        $this->authorize('updatePayment', $invoice);
+
+        try {
+            $action->execute($invoice, $payment);
+        } catch (\DomainException $e) {
+            return $this->backWithError($e);
+        }
+
+        return redirect()->route('invoices.show', $invoice)
+            ->with('success', __('app.payment_removed'));
     }
 
     public function duplicate(Invoice $invoice, DuplicateInvoiceAction $action): RedirectResponse

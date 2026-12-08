@@ -31,6 +31,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $return_until
  * @property Carbon|null $warranty_until
  * @property string|null $journal_entry_id
+ * @property int|null $transaction_line_id the purchase line the article stands for, or null for the receipt as a whole
  * @property string|null $notes
  * @property-read Collection<int, Employee> $people
  * @property-read JournalEntry|null $journalEntry
@@ -54,6 +55,7 @@ class Acquisition extends Model
         'return_until',
         'warranty_until',
         'journal_entry_id',
+        'transaction_line_id',
         'notes',
     ];
 
@@ -69,6 +71,7 @@ class Acquisition extends Model
             'status' => AcquisitionStatus::class,
             'return_until' => 'date',
             'warranty_until' => 'date',
+            'transaction_line_id' => 'integer',
         ];
     }
 

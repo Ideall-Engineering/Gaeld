@@ -64,6 +64,14 @@ class AcquisitionService
                 'return_until' => $attributes['return_until'] ?? null,
                 'warranty_until' => $attributes['warranty_until'] ?? null,
                 'journal_entry_id' => $attributes['journal_entry_id'] ?? null,
+                // Spec 015: the purchase line it stands for; a form that does
+                // not send it keeps the line it had.
+                'transaction_line_id' => match (true) {
+                    array_key_exists('transaction_line_id', $attributes) => $attributes['transaction_line_id'] !== null && $attributes['transaction_line_id'] !== '' ? (int) $attributes['transaction_line_id'] : null,
+                    // Moved to another receipt: the old receipt's line is not its own.
+                    ($attributes['journal_entry_id'] ?? null) !== $acquisition?->journal_entry_id => null,
+                    default => $acquisition?->transaction_line_id,
+                },
                 'notes' => $attributes['notes'] ?? null,
             ];
 
@@ -78,6 +86,50 @@ class AcquisitionService
             ])->all());
 
             return $acquisition->load('people');
+        });
+    }
+
+    /**
+     * Mark an article returned. Part of it splits off as a returned row of
+     * its own with the same people and receipt; amounts follow the quantity
+     * and together stay what was bought.
+     */
+    public function returnPart(Acquisition $acquisition, string $quantity, ?string $note): Acquisition
+    {
+        $note = $note !== null && trim($note) !== '' ? trim($note) : null;
+        $withNote = fn (?string $notes) => $note === null ? $notes : trim(($notes ?? '').' '.__('app.acquisition_returned_note', ['quantity' => (float) $quantity, 'note' => $note]));
+
+        if (bccomp(Money::of($quantity), Money::of((string) $acquisition->quantity), 2) >= 0) {
+            $acquisition->update(['status' => AcquisitionStatus::Returned, 'notes' => $withNote($acquisition->notes)]);
+
+            return $acquisition->load('people');
+        }
+
+        return DB::transaction(function () use ($acquisition, $quantity, $withNote): Acquisition {
+            $all = Money::of((string) $acquisition->quantity);
+            $share = fn (string $amount) => Money::round(bcdiv(bcmul(Money::of($amount), Money::of($quantity), 8), $all, 8));
+            $gross = $share((string) $acquisition->gross_amount);
+            $net = $share((string) $acquisition->net_amount);
+
+            $returned = $acquisition->replicate();
+            $returned->fill([
+                'quantity' => $quantity,
+                'gross_amount' => $gross,
+                'net_amount' => $net,
+                'status' => AcquisitionStatus::Returned,
+                'notes' => $withNote($acquisition->notes),
+            ])->save();
+            $returned->people()->sync($acquisition->people->mapWithKeys(fn (Employee $e) => [
+                $e->id => ['share' => (string) data_get($e, 'pivot.share')],
+            ])->all());
+
+            $acquisition->update([
+                'quantity' => bcsub($all, Money::of($quantity), 2),
+                'gross_amount' => Money::subtract((string) $acquisition->gross_amount, $gross),
+                'net_amount' => Money::subtract((string) $acquisition->net_amount, $net),
+            ]);
+
+            return $returned->load('people');
         });
     }
 
@@ -185,6 +237,7 @@ class AcquisitionService
                 'warranty_until' => $article->warranty_until?->toDateString(),
                 'return_due' => $returnDue,
                 'journal_entry_id' => $article->journal_entry_id,
+                'transaction_line_id' => $article->transaction_line_id,
                 'journal_reference' => $article->journalEntry?->reference,
                 'notes' => $article->notes,
                 'people' => $article->people->sortBy('id')->values()->map(fn (Employee $e) => [

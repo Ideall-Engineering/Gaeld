@@ -11,6 +11,7 @@ use App\Domains\Invoicing\Actions\GenerateQuotePdfAction;
 use App\Domains\Invoicing\Actions\SaveQuoteAction;
 use App\Domains\Invoicing\DTOs\QuoteData;
 use App\Domains\Invoicing\Enums\InvoiceTaxTreatment;
+use App\Domains\Invoicing\Enums\QuoteListState;
 use App\Domains\Invoicing\Enums\QuoteStatus;
 use App\Domains\Invoicing\Models\Quote;
 use App\Domains\Invoicing\Queries\QuoteQuery;
@@ -26,6 +27,7 @@ use App\Support\Exceptions\DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -42,14 +44,26 @@ class QuoteController extends Controller
     {
         $this->authorize('viewAny', Quote::class);
 
+        // A first visit lists the open work: drafts, sent and accepted quotes.
+        $filter = (array) $request->input('filter', []);
+        if (! array_key_exists('state', $filter) && ! filled($filter['status'] ?? null)) {
+            $filter['state'] = collect(QuoteListState::defaults())->pluck('value')->implode(',');
+        }
+        $request->merge(['filter' => $filter]);
+        $counts = QuoteQuery::stateCounts();
+
         return Inertia::render('Quotes/Index', [
             'quotes' => QuoteQuery::list($request),
-            'statuses' => QuoteStatus::options(),
+            'states' => collect(QuoteListState::cases())->map(fn (QuoteListState $s) => [
+                'value' => $s->value,
+                'label' => $s->label(),
+                'count' => $counts[$s->value],
+            ])->all(),
             'query' => [
                 'sort' => $request->input('sort', 'issue_date'),
                 'direction' => $request->input('direction', 'desc'),
                 'search' => $request->input('search', ''),
-                'filter' => $request->input('filter', []),
+                'filter' => $filter,
             ],
             'can' => ['create' => $request->user()->can('create', Quote::class)],
         ]);
@@ -137,6 +151,28 @@ class QuoteController extends Controller
         }
 
         return back()->with('success', __('app.quote_status_changed', ['status' => $quote->status->label()]));
+    }
+
+    /**
+     * Changes only the dates of a draft, right in the quote list.
+     */
+    public function dates(Request $request, Quote $quote): RedirectResponse
+    {
+        $this->authorize('update', $quote);
+
+        $validated = $request->validate([
+            'issue_date' => ['sometimes', 'required', 'date'],
+            'valid_until' => ['sometimes', 'nullable', 'date'],
+        ]);
+        $issue = $validated['issue_date'] ?? $quote->issue_date->toDateString();
+        $validUntil = array_key_exists('valid_until', $validated) ? $validated['valid_until'] : $quote->valid_until?->toDateString();
+        if ($validUntil !== null && Carbon::parse($validUntil)->lt(Carbon::parse($issue))) {
+            return $this->backWithError(__('app.quote_valid_before_issue'));
+        }
+
+        $quote->update(['issue_date' => $issue, 'valid_until' => $validUntil]);
+
+        return back()->with('success', __('app.quote_dates_updated'));
     }
 
     public function convert(Request $request, Quote $quote, ConvertQuoteToInvoiceAction $convert): RedirectResponse

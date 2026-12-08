@@ -24,6 +24,7 @@ import UnsavedChangesDialog from '@/Components/UI/UnsavedChangesDialog.vue'
 import { useFormValidation, z } from '@/lib/useFormValidation'
 import FileUpload from '@/Components/UI/FileUpload.vue'
 import InvoiceLineItems from '@/Components/Invoices/InvoiceLineItems.vue'
+import PaymentPlanFields from '@/Components/Invoices/PaymentPlanFields.vue'
 import InvoiceProjectField from '@/Components/Projects/InvoiceProjectField.vue'
 import ContactPersonField from '@/Components/Invoices/ContactPersonField.vue'
 import { Plus } from 'lucide-vue-next'
@@ -40,6 +41,8 @@ const props = defineProps({
   projectOptions: { type: Array, default: null },
   contactPersons: { type: Array, default: () => [] },
   canCreateProject: { type: Boolean, default: false },
+  // An invoice started from a job: its customer, the job and its rest.
+  prefill: { type: Object, default: null },
 })
 
 const { t } = useTranslations()
@@ -48,7 +51,7 @@ const { formatCurrency } = useFormatters()
 const { isClosed: isIssueDateClosed, closedYear } = useClosedFiscalYear(() => form.issue_date)
 
 const form = useForm({
-  customer_id: '',
+  customer_id: props.prefill?.customer_id ?? '',
   contact_person_id: '',
   delivery_note: '',
   intro_text: '',
@@ -58,11 +61,15 @@ const form = useForm({
   notes: props.defaultNotes,
   payment_terms: '',
   tax_treatment: 'standard',
-  lines: [{ type: 'item', discount_type: 'flat', description: '', quantity: 1, unit: '', unit_price: 0, vat_rate_id: props.defaultVatRateId ? String(props.defaultVatRateId) : '' }],
+  lines: [{ type: 'item', discount_type: 'flat', description: props.prefill?.description ?? '', quantity: 1, unit: '', unit_price: Number(props.prefill?.unit_price ?? 0), vat_rate_id: props.defaultVatRateId ? String(props.defaultVatRateId) : '' }],
   justificatif: null,
   finalize: false,
-  project_id: '',
+  project_id: props.prefill?.project_id ?? '',
+  payment_plan: false,
+  installments: [],
 })
+
+const lineItems = ref(null)
 
 // Reload the suggested-number preview whenever the issue-date year changes so
 // that back-dated invoices display the correct year-scoped sequence number.
@@ -119,7 +126,8 @@ function submit() {
 }
 
 function submitAndFinalize() {
-  if (!validate(form.data())) return
+  // With a payment plan the rates set the due date.
+  if (!validate({ ...form.data(), due_date: form.payment_plan ? 'plan' : form.due_date })) return
   forceClear.value = true
   form.finalize = true
   form.post('/invoices', {
@@ -166,6 +174,7 @@ function applyPaymentTerms() {
 
 watch(() => form.customer_id, applyPaymentTerms)
 watch(() => form.issue_date, applyPaymentTerms)
+if (form.customer_id) applyPaymentTerms()
 
 // When the user manually changes payment_terms, recompute due_date too
 // (unless they previously edited the due_date by hand).
@@ -259,6 +268,7 @@ function onDueDateManualEdit() {
               @blur="validateField('issue_date', form.issue_date)"
             />
             <FormInput
+              v-if="!form.payment_plan"
               id="due_date"
               v-model="form.due_date"
               type="date"
@@ -295,6 +305,7 @@ function onDueDateManualEdit() {
 
           <!-- Line items -->
           <InvoiceLineItems
+            ref="lineItems"
             v-model="form.lines"
             :vat-rates="vatRates"
             :catalog-items="catalogItems"
@@ -302,6 +313,15 @@ function onDueDateManualEdit() {
             :currency="form.currency"
             :default-vat-rate-id="defaultVatRateId"
             :tax-treatment="form.tax_treatment"
+          />
+
+          <PaymentPlanFields
+            v-model="form.installments"
+            v-model:enabled="form.payment_plan"
+            :total="lineItems?.total ?? 0"
+            :issue-date="form.issue_date"
+            :currency="form.currency"
+            :errors="form.errors"
           />
 
           <!-- Notes & Terms -->

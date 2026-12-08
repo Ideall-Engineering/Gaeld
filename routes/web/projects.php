@@ -3,11 +3,14 @@
 use App\Domains\Projects\Controllers\AcquisitionController;
 use App\Domains\Projects\Controllers\AllocationReviewController;
 use App\Domains\Projects\Controllers\BudgetGroupController;
+use App\Domains\Projects\Controllers\InternalSettlementController;
 use App\Domains\Projects\Controllers\InvoiceProjectController;
 use App\Domains\Projects\Controllers\JournalAllocationController;
+use App\Domains\Projects\Controllers\PlannedExpenseController;
 use App\Domains\Projects\Controllers\ProjectController;
 use App\Domains\Projects\Controllers\ProjectJournalController;
 use App\Domains\Projects\Controllers\ProjectReportController;
+use App\Domains\Projects\Controllers\PurchaseCarrierController;
 use App\Domains\Projects\Controllers\SteeringController;
 use App\Domains\Projects\Controllers\UnallocatedLinesController;
 use App\Http\Middleware\EnsureProjectsModule;
@@ -29,10 +32,21 @@ Route::middleware(EnsureProjectsModule::class)->group(function () {
     Route::get('/projects/acquisitions', [AcquisitionController::class, 'index'])->name('projects.acquisitions');
     Route::get('/projects/acquisitions/export', [AcquisitionController::class, 'export'])->name('projects.acquisitions.export');
     Route::post('/projects/acquisitions', [AcquisitionController::class, 'store'])->name('projects.acquisitions.store');
+    Route::post('/projects/acquisitions/receipts/skip', [AcquisitionController::class, 'skip'])->name('projects.acquisitions.skip');
+    Route::post('/projects/purchases/carriers', [PurchaseCarrierController::class, 'store'])->name('projects.purchases.carriers');
     Route::put('/projects/acquisitions/{acquisition}', [AcquisitionController::class, 'update'])->name('projects.acquisitions.update');
+    Route::post('/projects/acquisitions/{acquisition}/return', [AcquisitionController::class, 'returnPart'])->name('projects.acquisitions.return');
     Route::delete('/projects/acquisitions/{acquisition}', [AcquisitionController::class, 'destroy'])->name('projects.acquisitions.destroy');
     Route::get('/projects/steering', [SteeringController::class, 'index'])->name('projects.steering');
+    Route::get('/projects/general-costs', [SteeringController::class, 'generalCosts'])->name('projects.general-costs');
+    Route::post('/projects/settlements', [InternalSettlementController::class, 'store'])->name('projects.settlements.store');
+    Route::put('/projects/settlements/{internalSettlement}', [InternalSettlementController::class, 'update'])->name('projects.settlements.update');
+    Route::delete('/projects/settlements/{internalSettlement}', [InternalSettlementController::class, 'destroy'])->name('projects.settlements.destroy');
     Route::get('/projects/steering/export/{format}', [SteeringController::class, 'export'])->name('projects.steering.export');
+    // Spec 012: single expected expenses entered by hand.
+    Route::post('/projects/steering/planned-expenses', [PlannedExpenseController::class, 'store'])->name('projects.planned-expenses.store');
+    Route::put('/projects/steering/planned-expenses/{plannedExpense}', [PlannedExpenseController::class, 'update'])->name('projects.planned-expenses.update');
+    Route::delete('/projects/steering/planned-expenses/{plannedExpense}', [PlannedExpenseController::class, 'destroy'])->name('projects.planned-expenses.destroy');
     Route::post('/projects/steering/items', [SteeringController::class, 'storeItem'])->name('projects.steering.items.store');
     Route::delete('/projects/steering/items/{steeringItem}', [SteeringController::class, 'destroyItem'])->name('projects.steering.items.destroy');
     Route::get('/projects/journal', [ProjectJournalController::class, 'index'])->name('projects.journal');
@@ -48,6 +62,8 @@ Route::middleware(EnsureProjectsModule::class)->group(function () {
     Route::delete('/projects/{project}', [ProjectController::class, 'destroy'])->name('projects.destroy');
 
     Route::put('/invoices/{invoice}/project', [InvoiceProjectController::class, 'update'])->name('invoices.project.update');
+    Route::post('/invoices/{invoice}/job', [InvoiceProjectController::class, 'createJob'])->name('invoices.job.store');
+    Route::get('/accounting/journal-entries/{journalEntry}/allocations', [JournalAllocationController::class, 'show'])->name('accounting.journal-entries.allocations.show');
     Route::put('/accounting/journal-entries/{journalEntry}/allocations', [JournalAllocationController::class, 'update'])->name('accounting.journal-entries.allocations.update');
     Route::post('/accounting/journal-entry-allocations/bulk', [JournalAllocationController::class, 'bulk'])->name('accounting.journal-entries.allocations.bulk');
 });

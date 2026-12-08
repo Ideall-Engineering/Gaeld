@@ -16,6 +16,7 @@ use App\Domains\Invoicing\Models\Quote;
 use App\Domains\Invoicing\Models\RecurringInvoice;
 use App\Domains\Organizations\Enums\Permission;
 use App\Domains\Organizations\Models\Organization;
+use App\Domains\Projects\Models\PlannedExpense;
 use App\Domains\Projects\Models\Project;
 
 /**
@@ -217,8 +218,17 @@ final class TokenPermissionMap
                 'update' => Permission::ProjectsManage,
                 'delete' => Permission::ProjectsManage,
                 'allocate' => Permission::ProjectsAllocate,
-                // Steering is for owners: no other role holds this permission.
+                // Changing the steering is for owners: no other role holds
+                // this permission. Seeing it is for whoever manages jobs.
                 'steer' => Permission::OrganizationDelete,
+                'viewSteering' => Permission::ProjectsManage,
+            ],
+            PlannedExpense::class => [
+                'viewAny' => Permission::ProjectsManage,
+                'view' => Permission::ProjectsManage,
+                'create' => Permission::ProjectsManage,
+                'update' => Permission::ProjectsManage,
+                'delete' => Permission::ProjectsManage,
             ],
             BankAccount::class => [
                 'viewAny' => Permission::BankingView,

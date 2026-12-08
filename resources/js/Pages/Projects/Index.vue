@@ -9,13 +9,11 @@ import FormSelect from '@/Components/UI/FormSelect.vue'
 import EmptyState from '@/Components/UI/EmptyState.vue'
 import ProjectFormModal from '@/Components/Projects/ProjectFormModal.vue'
 import ColumnMenu from '@/Components/Projects/ColumnMenu.vue'
-import BudgetGroupFormModal from '@/Components/Projects/BudgetGroupFormModal.vue'
 import { useTranslations } from '@/lib/useTranslations'
 import { formatCurrency } from '@/lib/utils'
-import { useFormatters } from '@/lib/useFormatters'
 import { computed, ref, watch } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, FileText, FolderKanban, FolderPlus, ListChecks, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Download, FileText, FolderKanban, FolderPlus, ListChecks, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
 
 // Jobs grouped by project, with what each brought in net (spec 010, US1
 // and US3). On top: whether every receipt of the year has its place.
@@ -29,15 +27,12 @@ const props = defineProps({
   can: Object,
   overview: Object,
   coverage: Object,
-  plan: Object,
-  blockOptions: Object,
-  hasPreviousYear: Boolean,
   year: Number,
 })
 
 const { t } = useTranslations()
 
-const statusVariant = { pipeline: 'secondary', possible: 'info', in_progress: 'warning', done: 'success', lost: 'destructive' }
+const statusVariant = { pipeline: 'secondary', possible: 'info', in_progress: 'warning', invoiced: 'outline', done: 'success', lost: 'destructive' }
 const statusLabel = value => props.statuses.find(s => s.value === value)?.label ?? value
 
 const yearOptions = computed(() => {
@@ -65,13 +60,16 @@ const groupFilter = ref(typeof saved.group === 'string' ? saved.group : '')
 const statusFilter = ref(Array.isArray(saved.statuses) ? saved.statuses : [])
 const personFilter = ref(Array.isArray(saved.people) ? saved.people : [])
 const sort = ref(saved.sort && typeof saved.sort === 'object' ? saved.sort : { key: 'code', dir: 'asc' })
-watch([showInactive, groupFilter, statusFilter, personFilter, sort], () => {
+// Spec 016: projects folded away, by key; all start unfolded.
+const collapsed = ref(Array.isArray(saved.collapsed) ? saved.collapsed : [])
+watch([showInactive, groupFilter, statusFilter, personFilter, sort, collapsed], () => {
   try {
     localStorage.setItem(FILTER_KEY, JSON.stringify({
       inactive: showInactive.value,
       group: groupFilter.value,
       statuses: statusFilter.value,
       people: personFilter.value,
+      collapsed: collapsed.value,
       sort: sort.value,
     }))
   } catch {
@@ -102,6 +100,30 @@ function keyOf(project) {
   }
   return { shares: [], inherited: false }
 }
+// When a job's money is expected: the payment date field alone, as the
+// steering lists open jobs. The target date says when the work is due, not
+// when it is paid, so it does not count here. 'YYYY-MM-DD', or null.
+const paymentDate = job => job.payment_expected_on ? String(job.payment_expected_on).slice(0, 10) : null
+const paymentLabel = job => {
+  const date = paymentDate(job)
+  return date ? `${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(0, 4)}` : ''
+}
+// The year at the top filters the jobs too: a job with a payment date shows in
+// that year only, unless it has bookings in the year shown (they count in the
+// totals above). Jobs without a payment date show in every year.
+function inYear(job) {
+  const date = paymentDate(job)
+  if (!date || date.slice(0, 4) === String(props.year)) return true
+  const f = figures.value[job.id] ?? {}
+  return Number(f.revenue || 0) !== 0 || Number(f.expenses || 0) !== 0
+}
+
+const isCollapsed = group => collapsed.value.includes(String(group.key))
+function toggleGroup(group) {
+  const key = String(group.key)
+  collapsed.value = isCollapsed(group) ? collapsed.value.filter(k => k !== key) : [...collapsed.value, key]
+}
+
 const nameOf = id => props.employees.find(e => e.id === id)?.name ?? '?'
 const initials = id => nameOf(id).split(' ').map(part => part[0]).join('').slice(0, 3).toUpperCase()
 
@@ -112,7 +134,7 @@ const groupOptions = computed(() => [
 ])
 const statusOptions = computed(() => props.statuses.map(s => ({ value: s.value, label: s.label })))
 const personOptions = computed(() => props.employees.map(e => ({ value: e.id, label: e.name })))
-const columnLabel = { code: 'project', status: 'status', revenue: 'revenue', expenses: 'expenses', net: 'project_net', margin: 'job_margin' }
+const columnLabel = { code: 'project', status: 'status', payment: 'job_payment_expected', revenue: 'revenue', expenses: 'expenses', net: 'project_net', margin: 'job_margin' }
 
 function setSort(key, dir) {
   sort.value = { key, dir }
@@ -121,6 +143,7 @@ const statusOrder = computed(() => Object.fromEntries(props.statuses.map((s, i) 
 const sortValue = {
   code: j => j.code ?? '',
   status: j => statusOrder.value[j.status] ?? 99,
+  payment: j => paymentDate(j),
   revenue: j => Number(j.revenue || 0),
   expenses: j => Number(j.expenses || 0),
   net: j => Number(j.net || 0),
@@ -129,6 +152,8 @@ const sortValue = {
 function compare(a, b) {
   const get = sortValue[sort.value.key] ?? sortValue.code
   const [x, y] = [get(a), get(b)]
+  // Jobs without a payment date stay at the end either way.
+  if (x === null || y === null) return x === y ? 0 : (x === null ? 1 : -1)
   const order = typeof x === 'string' ? x.localeCompare(y, undefined, { numeric: true }) : x - y
   return sort.value.dir === 'desc' ? -order : order
 }
@@ -138,6 +163,7 @@ const matches = (job) => {
   if (groupFilter.value && String(groupOf(job)?.id ?? 'none') !== groupFilter.value) return false
   // Without a status filter lost jobs stay out, as they count for nobody.
   if (statusFilter.value.length ? !statusFilter.value.includes(job.status) : job.status === 'lost') return false
+  if (!inYear(job)) return false
   if (personFilter.value.length && !keyOf(job).shares.some(s => personFilter.value.includes(s.employee_id))) return false
   const q = search.value.trim().toLowerCase()
   if (!q) return true
@@ -181,13 +207,19 @@ const groups = computed(() => {
         expenses: s.expenses + Number(j.expenses || 0),
         net: s.net + Number(j.net || 0),
         // Still to come: what open jobs without any revenue yet expect.
-        expected: s.expected + (!Number(j.revenue) && !['done', 'lost'].includes(j.status) ? Number(j.expected || 0) : 0),
+        expected: s.expected + (!Number(j.revenue) && !['invoiced', 'done', 'lost'].includes(j.status) ? Number(j.expected || 0) : 0),
       }), { revenue: 0, expenses: 0, net: 0, expected: 0 })
       return { ...g, sum }
     })
 })
 
 const totals = computed(() => props.overview?.totals ?? { revenue: 0, expenses: 0, net: 0 })
+// Sum of the projects shown, so it follows the year and every filter.
+const shownTotal = computed(() => groups.value.reduce((s, g) => ({
+  jobs: s.jobs + g.jobs.length,
+  net: s.net + g.sum.net,
+  expected: s.expected + g.sum.expected,
+}), { jobs: 0, net: 0, expected: 0 }))
 const totalMargin = computed(() => margin(totals.value))
 const money = value => (value === null || value === undefined || Number(value) === 0 ? '' : formatCurrency(value))
 
@@ -234,52 +266,6 @@ function performDelete() {
   })
 }
 
-// General costs (spec 010): the cost blocks of the year, below the jobs.
-const blocks = computed(() => props.plan?.groups ?? [])
-const elapsedPercent = computed(() => Math.round(Number(props.plan?.elapsed ?? 0) * 100))
-const showBlockForm = ref(false)
-const editingBlock = ref(null)
-function openBlock(block = null) {
-  editingBlock.value = block
-  showBlockForm.value = true
-}
-const deletingBlock = ref(null)
-function performDeleteBlock() {
-  router.delete(`/projects/plan/${deletingBlock.value.id}`, { preserveScroll: true, onFinish: () => { deletingBlock.value = null } })
-}
-// A block's row unfolds to the bookings behind its actual, loaded on
-// first open and dropped when the page data changes.
-const { formatDate } = useFormatters()
-const openBlocks = ref({})
-const blockLines = ref({})
-async function toggleBlock(block) {
-  const open = !openBlocks.value[block.id]
-  openBlocks.value = { ...openBlocks.value, [block.id]: open }
-  if (!open || blockLines.value[block.id]) return
-  blockLines.value = { ...blockLines.value, [block.id]: 'loading' }
-  try {
-    const response = await fetch(`/projects/plan/${block.id}/lines`, { headers: { Accept: 'application/json' } })
-    if (!response.ok) throw new Error(String(response.status))
-    blockLines.value = { ...blockLines.value, [block.id]: (await response.json()).rows }
-  } catch {
-    blockLines.value = { ...blockLines.value, [block.id]: 'error' }
-  }
-}
-watch(() => props.plan, () => { blockLines.value = {} })
-function copyPreviousBlocks() {
-  router.post('/projects/plan/copy-previous', { year: props.year }, { preserveScroll: true })
-}
-// Who bears a block, in a word: shared evenly, one person alone, or a key.
-function carryLabel(block) {
-  const carry = (block.people ?? []).filter(p => Number(p.carry_share) > 0)
-  if (carry.length === 0 || (carry.length === props.employees.length && carry.length > 1 && new Set(carry.map(p => Math.round(Number(p.carry_share)))).size === 1)) {
-    return t('budget_group_shared')
-  }
-  if (carry.length === 1) return t('budget_group_alone', { name: nameOf(carry[0].employee_id).split(' ')[0] })
-  return carry.map(p => `${initials(p.employee_id)} ${Number(p.carry_share)}%`).join(' · ')
-}
-const creditLabel = block => (block.people ?? []).filter(p => Number(p.credit_share) > 0).map(p => nameOf(p.employee_id).split(' ')[0]).join(', ')
-
 const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=${props.year}-12-31`
 </script>
 
@@ -305,7 +291,7 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
             <div class="font-medium">{{ t('coverage_all_done', { year }) }}</div>
             <div class="text-sm text-[hsl(var(--muted-foreground))]">
               {{ t('coverage_revenue', { assigned: coverage.revenue.assigned.count, general: coverage.revenue.general.count, open: 0 }) }} ·
-              {{ t('coverage_expense', { assigned: coverage.expense.assigned.count, general: coverage.expense.general.count, open: 0 }) }}
+              {{ t('coverage_expense', { assigned: coverage.expense.assigned.count, general: coverage.expense.general.count, person: coverage.expense.person.count, acquisition: coverage.expense.acquisition.count, open: 0 }) }}
             </div>
           </div>
         </div>
@@ -320,7 +306,7 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
               <div class="text-sm text-[hsl(var(--muted-foreground))]">
                 {{ t('coverage_progress', { done: coverage.done, total: coverage.total }) }} ·
                 {{ t('coverage_revenue', { assigned: coverage.revenue.assigned.count, general: coverage.revenue.general.count, open: coverage.revenue.open.count }) }} ·
-                {{ t('coverage_expense', { assigned: coverage.expense.assigned.count, general: coverage.expense.general.count, open: coverage.expense.open.count }) }}
+                {{ t('coverage_expense', { assigned: coverage.expense.assigned.count, general: coverage.expense.general.count, person: coverage.expense.person.count, acquisition: coverage.expense.acquisition.count, open: coverage.expense.open.count }) }}
               </div>
             </div>
           </div>
@@ -407,6 +393,7 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
         <colgroup>
           <col>
           <col class="hidden w-32 sm:table-column">
+          <col class="hidden w-36 md:table-column">
           <col v-if="can.steer" class="hidden w-44 md:table-column">
           <col class="w-32 sm:w-36">
           <col class="hidden w-32 sm:table-column">
@@ -419,6 +406,9 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
             <th class="px-3 py-2 font-medium"><ColumnMenu :label="t('project')" column="code" :sort="sort" @sort="dir => setSort('code', dir)" /></th>
             <th class="hidden w-32 px-1 py-2 font-medium sm:table-cell">
               <ColumnMenu v-model:selected="statusFilter" :label="t('status')" column="status" :sort="sort" :options="statusOptions" @sort="dir => setSort('status', dir)" />
+            </th>
+            <th class="hidden w-36 px-1 py-2 font-medium md:table-cell">
+              <ColumnMenu :label="t('job_payment_expected')" column="payment" :sort="sort" @sort="dir => setSort('payment', dir)" />
             </th>
             <th v-if="can.steer" class="hidden w-44 px-1 py-2 font-medium md:table-cell">
               <ColumnMenu v-model:selected="personFilter" :label="t('project_shares')" column="people" :sortable="false" :options="personOptions" />
@@ -435,8 +425,18 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
 
     <div class="space-y-4">
       <Card v-for="group in groups" :key="group.key">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] px-4 py-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-[hsl(var(--border))] px-4 py-3" :class="isCollapsed(group) ? '' : 'border-b'">
           <div class="flex items-center gap-2">
+            <button
+              type="button"
+              class="-ml-2 rounded p-1 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))]"
+              :aria-label="isCollapsed(group) ? t('expand') : t('collapse')"
+              :aria-expanded="!isCollapsed(group)"
+              :title="isCollapsed(group) ? t('expand') : t('collapse')"
+              @click="toggleGroup(group)"
+            >
+              <component :is="isCollapsed(group) ? ChevronRight : ChevronDown" class="h-4 w-4" />
+            </button>
             <Link v-if="group.group" :href="jobHref(group.group)" class="font-semibold hover:underline" :class="group.group.is_active ? '' : 'line-through'">{{ group.group.name }}</Link>
             <span v-else class="font-semibold text-[hsl(var(--muted-foreground))]">{{ t('project_no_area') }}</span>
             <span class="text-xs text-[hsl(var(--muted-foreground))]">{{ t('job_count', { count: group.jobs.length }) }}</span>
@@ -452,12 +452,13 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
             <Button v-if="can.manage" size="sm" variant="outline" @click="openCreate({ parent_id: group.group?.id ?? '' })"><Plus class="mr-1 h-3 w-3" /> {{ t('project') }}</Button>
           </div>
         </div>
-        <div v-if="group.jobs.length">
+        <div v-if="group.jobs.length && !isCollapsed(group)">
           <!-- Same fixed widths as the shared head, so every column lines up. -->
           <table class="w-full table-fixed text-sm">
             <colgroup>
               <col>
               <col class="hidden w-32 sm:table-column">
+              <col class="hidden w-36 md:table-column">
               <col v-if="can.steer" class="hidden w-44 md:table-column">
               <col class="w-32 sm:w-36">
               <col class="hidden w-32 sm:table-column">
@@ -479,6 +480,7 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
                   </div>
                 </td>
                 <td class="hidden px-2 py-2 sm:table-cell"><Badge :variant="statusVariant[job.status] ?? 'default'">{{ statusLabel(job.status) }}</Badge></td>
+                <td class="hidden px-2 py-2 tabular-nums whitespace-nowrap md:table-cell">{{ paymentLabel(job) }}</td>
                 <td v-if="can.steer" class="hidden px-2 py-2 md:table-cell">
                   <div class="flex flex-wrap gap-1" :class="job.key.inherited ? 'opacity-60' : ''" :title="job.key.inherited ? t('job_people_inherited') : ''">
                     <span v-for="share in job.key.shares" :key="share.employee_id" class="rounded bg-[hsl(var(--muted))] px-1.5 py-0.5 text-xs whitespace-nowrap">
@@ -489,149 +491,40 @@ const jobHref = job => `/projects/${job.id}/report?from=${props.year}-01-01&to=$
                 <td class="px-2 py-2 text-right tabular-nums whitespace-nowrap">
                   {{ money(job.revenue) }}
                   <div v-if="!Number(job.revenue) && Number(job.expected)" class="text-xs text-[hsl(var(--muted-foreground))]">{{ t('job_expected_hint', { amount: formatCurrency(job.expected) }) }}</div>
+                  <div v-if="job.needs_expected" class="text-xs text-amber-600 dark:text-amber-400">{{ t('job_needs_expected') }}</div>
                 </td>
                 <td class="hidden px-2 py-2 text-right tabular-nums whitespace-nowrap sm:table-cell">{{ money(job.expenses) }}</td>
                 <td class="px-2 py-2 text-right font-medium tabular-nums whitespace-nowrap" :class="Number(job.net) < 0 ? 'text-[hsl(var(--destructive))]' : ''">{{ money(job.net) }}</td>
                 <td class="hidden px-2 py-2 text-right tabular-nums md:table-cell">{{ margin(job) === null ? '' : `${margin(job)} %` }}</td>
                 <td class="hidden px-2 py-2 text-right sm:table-cell" @click.stop>
-                  <Button v-if="can.manage" variant="ghost" size="icon" :aria-label="t('edit')" @click="openEdit(job)"><Pencil class="h-4 w-4" /></Button>
+                  <div class="flex justify-end">
+                    <Button v-if="can.allocate && !['invoiced', 'done', 'lost'].includes(job.status)" as="a" variant="ghost" size="icon" :href="`/invoices/create?project_id=${job.id}`" :aria-label="t('job_create_invoice')" :title="t('job_create_invoice')"><FileText class="h-4 w-4" /></Button>
+                    <Button v-if="can.manage" variant="ghost" size="icon" :aria-label="t('edit')" @click="openEdit(job)"><Pencil class="h-4 w-4" /></Button>
+                  </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
       </Card>
+      <Card v-if="groups.length > 1" data-testid="jobs-total">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+          <div class="flex items-center gap-2">
+            <span class="font-semibold">{{ t('total') }}</span>
+            <span class="text-xs text-[hsl(var(--muted-foreground))]">{{ t('job_count', { count: shownTotal.jobs }) }}</span>
+          </div>
+          <div class="flex items-center gap-4 text-sm tabular-nums">
+            <span class="text-[hsl(var(--muted-foreground))]">{{ t('project_net') }}</span>
+            <span class="font-semibold" :class="shownTotal.net < 0 ? 'text-[hsl(var(--destructive))]' : ''">{{ formatCurrency(shownTotal.net) }}</span>
+            <span v-if="shownTotal.expected" class="text-xs text-[hsl(var(--muted-foreground))]">{{ t('job_expected_hint', { amount: formatCurrency(shownTotal.expected) }) }}</span>
+            <!-- Keeps the amounts in line with the project rows above. -->
+            <Button v-if="can.manage" size="sm" variant="outline" class="invisible" aria-hidden="true" tabindex="-1"><Plus class="mr-1 h-3 w-3" /> {{ t('project') }}</Button>
+          </div>
+        </div>
+      </Card>
     </div>
 
-    <!-- Spec 010: general costs, who bears them, plan against actual. -->
-    <Card v-if="plan" id="general-costs" class="mt-8 scroll-mt-4">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] px-4 py-3">
-        <div>
-          <div class="font-semibold">{{ t('general_costs') }}</div>
-          <div class="text-xs text-[hsl(var(--muted-foreground))]">{{ t('general_costs_desc', { percent: elapsedPercent }) }}</div>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <a :href="`/projects/plan/export?year=${year}`"><Button size="sm" variant="ghost"><Download class="mr-1 h-4 w-4" /> CSV</Button></a>
-          <Button v-if="can.manage && hasPreviousYear && blocks.length === 0" size="sm" variant="outline" @click="copyPreviousBlocks"><Copy class="mr-1 h-4 w-4" /> {{ t('budget_groups_copy_previous') }}</Button>
-          <Button v-if="can.manage" size="sm" variant="outline" @click="openBlock()"><Plus class="mr-1 h-3 w-3" /> {{ t('budget_group_new') }}</Button>
-        </div>
-      </div>
-      <p v-if="blocks.length === 0" class="px-4 py-6 text-sm text-[hsl(var(--muted-foreground))]">{{ t('budget_groups_empty_desc') }}</p>
-      <div v-else class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="text-left text-xs text-[hsl(var(--muted-foreground))]">
-              <th class="px-4 py-2 font-medium">{{ t('name') }}</th>
-              <th v-if="can.steer" class="hidden px-2 py-2 font-medium md:table-cell">{{ t('budget_group_who') }}</th>
-              <th class="px-2 py-2 text-right font-medium">{{ t('budget_group_plan') }}</th>
-              <th class="px-2 py-2 text-right font-medium">{{ t('budget_group_actual') }}</th>
-              <th class="hidden px-2 py-2 text-right font-medium sm:table-cell">{{ t('budget_group_rest') }}</th>
-              <th class="hidden px-2 py-2 text-right font-medium md:table-cell">{{ t('budget_group_projection') }}</th>
-              <th class="w-20 px-2 py-2"></th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[hsl(var(--border))]">
-            <template v-for="block in blocks" :key="block.id">
-            <tr
-              class="cursor-pointer hover:bg-[hsl(var(--muted))]/40"
-              :aria-expanded="!!openBlocks[block.id]"
-              @click="toggleBlock(block)"
-            >
-              <td class="px-4 py-2">
-                <div class="flex items-center gap-1 font-medium">
-                  <component :is="openBlocks[block.id] ? ChevronDown : ChevronRight" class="h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" />
-                  {{ block.name }}
-                </div>
-                <div class="pl-5 text-xs text-[hsl(var(--muted-foreground))]">
-                  {{ blockOptions.kinds.find(k => k.value === block.kind)?.label ?? block.kind }}<template v-if="Number(block.customer_projects) !== 0"> · {{ t('budget_group_customer_projects_short', { amount: formatCurrency(block.customer_projects) }) }}</template>
-                </div>
-              </td>
-              <td v-if="can.steer" class="hidden px-2 py-2 md:table-cell">
-                <div class="text-sm">{{ carryLabel(block) }}</div>
-                <div v-if="creditLabel(block)" class="text-xs text-[hsl(var(--muted-foreground))]">{{ t('budget_group_done_by', { names: creditLabel(block) }) }}</div>
-              </td>
-              <td class="px-2 py-2 text-right tabular-nums whitespace-nowrap">
-                {{ formatCurrency(block.plan) }}
-                <div v-if="block.plan_from_budgets" class="text-xs text-[hsl(var(--muted-foreground))]">{{ t('budget_group_plan_from_budgets') }}</div>
-              </td>
-              <td class="px-2 py-2 text-right tabular-nums whitespace-nowrap">
-                {{ formatCurrency(block.actual) }}
-                <div v-if="block.progress !== null" class="ml-auto mt-1 h-1.5 w-24 rounded bg-[hsl(var(--muted))]">
-                  <div class="h-1.5 rounded" :class="block.progress > 100 ? 'bg-[hsl(var(--destructive))]' : 'bg-[hsl(var(--primary))]'" :style="{ width: `${Math.min(block.progress, 100)}%` }" />
-                </div>
-              </td>
-              <td class="hidden px-2 py-2 text-right tabular-nums whitespace-nowrap sm:table-cell" :class="Number(block.rest) < 0 ? 'text-[hsl(var(--destructive))]' : ''">{{ formatCurrency(block.rest) }}</td>
-              <td class="hidden px-2 py-2 text-right tabular-nums whitespace-nowrap md:table-cell">
-                <Badge v-if="block.over_plan" variant="destructive">{{ formatCurrency(block.projection) }}</Badge>
-                <span v-else>{{ formatCurrency(block.projection) }}</span>
-              </td>
-              <td class="px-2 py-2 text-right whitespace-nowrap" @click.stop>
-                <template v-if="can.manage">
-                  <Button variant="ghost" size="icon" :aria-label="t('edit')" @click="openBlock(block)"><Pencil class="h-4 w-4" /></Button>
-                  <Button variant="ghost" size="icon" :aria-label="t('delete')" @click="deletingBlock = block"><Trash2 class="h-4 w-4 text-[hsl(var(--destructive))]" /></Button>
-                </template>
-              </td>
-            </tr>
-            <tr v-if="openBlocks[block.id]" class="bg-[hsl(var(--muted))]/20">
-              <td :colspan="can.steer ? 7 : 6" class="px-4 pb-3 pt-1">
-                <div v-if="block.recurring?.length" class="mb-2 rounded-md border border-[hsl(var(--border))] p-2 text-xs">
-                  <div class="mb-1 font-medium">{{ t('block_recurring_title') }}</div>
-                  <div v-for="r in block.recurring" :key="r.id" class="flex justify-between gap-3">
-                    <Link :href="`/expenses/recurring/${r.uuid}/edit`" class="hover:underline">{{ r.account_code }} · {{ r.label }}</Link>
-                    <span class="tabular-nums whitespace-nowrap">{{ t('block_recurring_item', { count: r.count, amount: formatCurrency(r.amount) }) }} = {{ formatCurrency(r.yearly) }}</span>
-                  </div>
-                  <p v-if="!block.plan_from_budgets" class="mt-1 text-[hsl(var(--muted-foreground))]">{{ t('block_recurring_ignored') }}</p>
-                </div>
-                <p v-if="blockLines[block.id] === 'loading'" class="py-2 text-xs text-[hsl(var(--muted-foreground))]">{{ t('loading') }}</p>
-                <p v-else-if="blockLines[block.id] === 'error'" class="py-2 text-xs text-[hsl(var(--destructive))]">{{ t('block_lines_error') }}</p>
-                <p v-else-if="!blockLines[block.id]?.length" class="py-2 text-xs text-[hsl(var(--muted-foreground))]">{{ t('block_lines_empty') }}</p>
-                <table v-else class="w-full text-xs">
-                  <tbody>
-                    <tr v-for="line in blockLines[block.id]" :key="line.line_id" :class="line.jobs.length && Number(line.at_jobs) === Number(line.amount) ? 'text-[hsl(var(--muted-foreground))]' : ''">
-                      <td class="w-24 py-1 pr-2 whitespace-nowrap tabular-nums">{{ formatDate(line.date) }}</td>
-                      <td class="hidden w-28 py-1 pr-2 sm:table-cell">
-                        <Link :href="`/accounting/journal-entries/${line.entry_id}`" class="font-mono hover:underline">{{ line.reference || t('journal_entry') }}</Link>
-                      </td>
-                      <td class="py-1 pr-2">
-                        <Link :href="`/accounting/journal-entries/${line.entry_id}`" class="hover:underline sm:no-underline">{{ line.description }}</Link><a v-if="line.document_url" :href="line.document_url" target="_blank" rel="noopener noreferrer" class="ml-1 inline-flex align-middle text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--primary))]" :title="t('journal_entry_document_open')" :aria-label="t('journal_entry_document_open')"><FileText class="h-3.5 w-3.5" /></a>
-                        <span v-if="line.jobs.length" class="ml-1 italic text-[hsl(var(--muted-foreground))]">{{ t('block_line_at_job', { amount: formatCurrency(line.at_jobs), jobs: line.jobs.join(', ') }) }}</span>
-                      </td>
-                      <td class="hidden w-28 py-1 pr-2 font-mono whitespace-nowrap md:table-cell">{{ line.account }} / {{ line.counter }}</td>
-                      <td class="w-28 py-1 text-right whitespace-nowrap tabular-nums">{{ formatCurrency(line.amount) }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </td>
-            </tr>
-            </template>
-            <tr class="font-semibold">
-              <td class="px-4 py-2">{{ t('total') }}</td>
-              <td v-if="can.steer" class="hidden md:table-cell"></td>
-              <td class="px-2 py-2 text-right tabular-nums whitespace-nowrap">{{ formatCurrency(plan.totals.plan) }}</td>
-              <td class="px-2 py-2 text-right tabular-nums whitespace-nowrap">{{ formatCurrency(plan.totals.actual) }}</td>
-              <td class="hidden px-2 py-2 text-right tabular-nums whitespace-nowrap sm:table-cell">{{ formatCurrency(plan.totals.rest) }}</td>
-              <td class="hidden px-2 py-2 text-right tabular-nums whitespace-nowrap md:table-cell">{{ formatCurrency(plan.totals.projection) }}</td>
-              <td></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </Card>
-
-    <ProjectFormModal :open="showForm" :project="editing" :preset="preset" :options="formOptions" :can-steer="can.steer" :can-delete="can.manage" @close="showForm = false" />
-
-    <BudgetGroupFormModal
-      v-if="plan"
-      :open="showBlockForm"
-      :group="editingBlock"
-      :year="year"
-      :accounts="blockOptions.accounts"
-      :kinds="blockOptions.kinds"
-      :employees="employees"
-      :can-steer="can.steer"
-      @close="showBlockForm = false"
-    />
-    <ConfirmDialog :open="!!deletingBlock" :title="t('confirm_delete')" :message="deletingBlock?.name ?? ''" @confirm="performDeleteBlock" @cancel="deletingBlock = null" />
+    <ProjectFormModal :open="showForm" :project="editing" :preset="preset" :options="formOptions" :can-steer="can.steer" :can-delete="can.manage" :can-invoice="can.allocate" @close="showForm = false" />
 
     <ConfirmDialog
       :open="showDelete"

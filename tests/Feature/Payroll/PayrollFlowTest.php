@@ -118,6 +118,29 @@ class PayrollFlowTest extends TestCase
     }
 
     #[Test]
+    public function it_pays_the_thirteenth_pro_rata_for_an_entry_during_the_year(): void
+    {
+        $this->employee->update(['has_thirteenth_salary' => true, 'entry_date' => '2026-03-01']);
+
+        $slip = app(PayrollCalculator::class)->calculate($this->employee->fresh(), 12, 2026);
+
+        // Ten months of 6000.00: a twelfth of 60000.00.
+        $this->assertSame('5000.00', $slip->adjustments['thirteenth_salary']);
+        $this->assertSame('11000.00', $slip->gross_salary);
+    }
+
+    #[Test]
+    public function it_counts_a_partial_first_month_in_the_thirteenth(): void
+    {
+        $this->employee->update(['has_thirteenth_salary' => true, 'entry_date' => '2026-03-16']);
+
+        $slip = app(PayrollCalculator::class)->calculate($this->employee->fresh(), 12, 2026);
+
+        // March 16 of 31 days (3096.77) and nine full months: 57096.77 / 12.
+        $this->assertSame('4758.06', $slip->adjustments['thirteenth_salary']);
+    }
+
+    #[Test]
     public function it_applies_unpaid_leave_and_adds_a_non_taxable_reimbursement(): void
     {
         $slip = app(PayrollCalculator::class)->calculate(

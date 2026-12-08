@@ -14,11 +14,12 @@ import FormSelect from '@/Components/UI/FormSelect.vue'
 import FormTextarea from '@/Components/UI/FormTextarea.vue'
 import Modal from '@/Components/UI/Modal.vue'
 import ColumnMenu from '@/Components/Projects/ColumnMenu.vue'
+import PurchaseCarriers from '@/Components/Projects/PurchaseCarriers.vue'
 import { useTranslations } from '@/lib/useTranslations'
 import { useFormatters } from '@/lib/useFormatters'
 import { Link, router, useForm } from '@inertiajs/vue3'
 import { computed, ref, watch } from 'vue'
-import { Download, Package, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
+import { AlertTriangle, Download, Package, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
 
 // Material and devices assigned to people (spec 009, stage 4). The net
 // amount charges the people; a returned article charges nobody.
@@ -30,6 +31,9 @@ const props = defineProps({
   defaultVatRate: String,
   deadlineDays: Number,
   can: Object,
+  mismatches: { type: Array, default: () => [] },
+  purchases: { type: Object, default: () => ({ open: [], groups: [], control: {} }) },
+  projects: { type: Array, default: () => [] },
 })
 
 const { t } = useTranslations()
@@ -127,7 +131,7 @@ const editing = ref(null)
 const blank = () => ({
   item: '', category: '', supplier: '', purchased_on: new Date().toISOString().slice(0, 10),
   quantity: '1', unit_price: '', vat_rate: props.defaultVatRate, net_amount: '', status: 'delivered',
-  return_until: '', warranty_until: '', journal_entry_id: '', notes: '',
+  return_until: '', warranty_until: '', journal_entry_id: '', transaction_line_id: '', notes: '',
   people: [{ employee_id: '', share: '100' }],
 })
 const form = useForm(blank())
@@ -152,9 +156,12 @@ function openEdit(row) {
     item: row.item, category: row.category ?? '', supplier: row.supplier ?? '', purchased_on: row.purchased_on,
     quantity: String(row.quantity), unit_price: String(row.unit_price), vat_rate: row.vat_rate ?? '', net_amount: String(row.net_amount),
     status: row.status, return_until: row.return_until ?? '', warranty_until: row.warranty_until ?? '',
-    journal_entry_id: row.journal_entry_id ?? '', notes: row.notes ?? '',
+    journal_entry_id: row.journal_entry_id ?? '', transaction_line_id: row.transaction_line_id ? String(row.transaction_line_id) : '', notes: row.notes ?? '',
     people: row.people.map(p => ({ employee_id: p.employee_id, share: String(Number(p.share)) })),
   })
+  // Only a net typed in by hand stays; a computed one follows quantity,
+  // price and VAT when they change.
+  if (Math.abs(Number(row.net_amount) - Number(suggestedNet.value.toFixed(2))) < 0.005) form.net_amount = ''
   form.clearErrors()
   showForm.value = true
 }
@@ -188,6 +195,31 @@ function performDelete() {
   router.delete(`/projects/acquisitions/${deleting.value.id}`, { preserveScroll: true, onFinish: () => { deleting.value = null } })
 }
 
+// A receipt whose articles are worth more than it books less its credit
+// notes: something went back. Returned here, all or part of the quantity.
+const returning = ref({})
+function returnArticle(mismatch, article) {
+  const quantity = returning.value[article.id] || article.quantity
+  const note = mismatch.credits.map(c => c.reference || c.description).filter(Boolean).join(', ')
+  router.post(`/projects/acquisitions/${article.id}/return`, { quantity, note }, {
+    preserveScroll: true,
+    onSuccess: () => { delete returning.value[article.id] },
+  })
+}
+
+// The reference of the receipt an article is linked to.
+// Spec 015: the purchase lines of the linked receipt, when it has several.
+const purchaseRows = computed(() => [...(props.purchases.open ?? []), ...(props.purchases.groups ?? []).flatMap(g => g.rows)])
+const lineOptions = computed(() => {
+  const lines = purchaseRows.value.filter(r => r.journal_entry_id === form.journal_entry_id)
+  const unique = [...new Map(lines.map(r => [r.transaction_line_id, r])).values()]
+  if (!unique.some(r => r.lines > 1)) return []
+  return [
+    { value: '', label: t('acquisition_line_whole') },
+    ...unique.map(r => ({ value: String(r.transaction_line_id), label: `${r.line_text || r.description || r.reference} · ${r.account} · ${formatCurrency(r.net)}` })),
+  ]
+})
+const purchaseReference = id => [...(props.purchases.open ?? []), ...(props.purchases.groups ?? []).flatMap(g => g.rows)].find(r => r.journal_entry_id === id)?.reference
 const peopleError = computed(() => form.errors.people || Object.entries(form.errors).find(([k]) => k.startsWith('people.'))?.[1])
 </script>
 
@@ -207,6 +239,34 @@ const peopleError = computed(() => form.errors.people || Object.entries(form.err
       </CardHeader>
       <CardContent>
         <p class="mb-4 text-sm text-[hsl(var(--muted-foreground))]">{{ t('acquisitions_desc', { days: deadlineDays }) }}</p>
+
+        <PurchaseCarriers :purchases="purchases" :projects="projects" :employees="employees" :can="can" :year="year" />
+
+        <div v-for="mismatch in mismatches" :key="mismatch.journal_entry_id" class="mb-4 rounded-md border border-amber-500/50 bg-amber-500/5 p-4 text-sm">
+          <div class="flex items-start gap-2">
+            <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+            <div class="min-w-0 flex-1">
+              <div class="font-medium">{{ t('acquisition_mismatch_title', { reference: mismatch.reference ?? '', supplier: mismatch.supplier ?? '' }) }}</div>
+              <div class="text-[hsl(var(--muted-foreground))]">
+                {{ t('acquisition_mismatch_desc', { booked: formatCurrency(mismatch.booked), credited: formatCurrency(mismatch.credited), listed: formatCurrency(mismatch.listed), difference: formatCurrency(mismatch.difference) }) }}
+              </div>
+              <ul v-if="mismatch.credits.length" class="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
+                <li v-for="credit in mismatch.credits" :key="credit.id">{{ formatDate(credit.date) }} · {{ credit.reference }} · {{ formatCurrency(credit.amount) }} · {{ credit.description }}</li>
+              </ul>
+              <div v-if="can.manage" class="mt-3 divide-y divide-[hsl(var(--border))] text-xs">
+                <div v-for="article in mismatch.articles" :key="article.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+                  <span class="min-w-0 flex-1 basis-40">{{ article.item }}</span>
+                  <span class="tabular-nums">{{ Number(article.quantity) }} {{ t('acquisition_pieces') }}</span>
+                  <span class="w-24 text-right tabular-nums">{{ formatCurrency(article.net_amount) }}</span>
+                  <span class="flex items-center gap-2">
+                    <input v-model="returning[article.id]" type="number" min="0" step="1" :max="article.quantity" :placeholder="String(Number(article.quantity))" :aria-label="t('acquisition_return_quantity')" class="h-8 w-16 rounded-md border border-[hsl(var(--input))] bg-transparent px-2 text-right text-xs" />
+                    <Button size="sm" variant="outline" @click="returnArticle(mismatch, article)">{{ t('acquisition_return') }}</Button>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
 
         <div v-if="overview.people.length" class="mb-6 flex flex-wrap gap-3">
           <div v-for="person in overview.people" :key="person.employee_id" class="rounded-md border border-[hsl(var(--border))] px-4 py-2">
@@ -304,6 +364,11 @@ const peopleError = computed(() => form.errors.people || Object.entries(form.err
 
     <Modal :open="showForm" :title="editing ? t('edit') : t('add')" size="xl" @close="showForm = false">
       <form class="space-y-4" @submit.prevent="submit">
+        <p v-if="form.journal_entry_id" class="text-xs text-[hsl(var(--muted-foreground))]">
+          {{ t('acquisition_from_receipt') }}
+          <Link :href="`/accounting/journal-entries/${form.journal_entry_id}`" class="underline hover:no-underline" target="_blank">{{ purchaseReference(form.journal_entry_id) ?? t('journal_entry') }}</Link>
+        </p>
+        <FormSelect v-if="lineOptions.length" id="transaction_line_id" v-model="form.transaction_line_id" :label="t('acquisition_line')" :options="lineOptions" :error="form.errors.transaction_line_id" />
         <FormInput id="item" v-model="form.item" :label="t('acquisition_item')" :error="form.errors.item" required />
         <div class="grid gap-4 sm:grid-cols-3">
           <FormInput id="category" v-model="form.category" :label="t('acquisition_category')" :error="form.errors.category" />

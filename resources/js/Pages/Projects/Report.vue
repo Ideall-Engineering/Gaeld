@@ -16,7 +16,7 @@ import ProjectFormModal from '@/Components/Projects/ProjectFormModal.vue'
 import { useFormatters } from '@/lib/useFormatters'
 import { useTranslations } from '@/lib/useTranslations'
 import { ref, computed } from 'vue'
-import { Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import { FileText, Pencil, Plus, Trash2 } from 'lucide-vue-next'
 
 // The page of a job or a project (spec 010, US4): what it brought in and
 // cost, who works on it with which net share, and every allocated receipt.
@@ -25,6 +25,8 @@ const props = defineProps({
   report: Object,
   value: String,
   split: Array,
+  invoices: { type: Array, default: () => [] },
+  rest: { type: String, default: '0.00' },
   filters: Object,
   options: Object,
   can: Object,
@@ -34,7 +36,7 @@ const { t } = useTranslations()
 const { formatCurrency, formatDate } = useFormatters()
 
 const isGroup = computed(() => props.project.kind === 'area')
-const statusVariant = { pipeline: 'secondary', possible: 'info', in_progress: 'warning', done: 'success', lost: 'destructive' }
+const statusVariant = { pipeline: 'secondary', possible: 'info', in_progress: 'warning', invoiced: 'outline', done: 'success', lost: 'destructive' }
 const statusLabel = value => props.options.statuses.find(s => s.value === value)?.label ?? value
 
 // A year is what people pick; a free period stays possible under "more".
@@ -63,7 +65,8 @@ const usesExpected = computed(() => !isGroup.value && Number(props.report.total_
 const jobs = computed(() => props.report.projects.filter(p => p.id !== props.project.id))
 const jobName = computed(() => Object.fromEntries(props.report.projects.map(p => [p.id, p.name])))
 
-const showForm = ref(false)
+// ?edit=1 (from a steering warning) opens the form right away.
+const showForm = ref(props.can.manage && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('edit') === '1')
 const showDelete = ref(false)
 const deleting = ref(false)
 const deleteErrors = ref({})
@@ -76,6 +79,12 @@ function performDelete() {
   })
 }
 const showNewJob = ref(false)
+
+// A job with its invoice out offers that invoice; a new one only while
+// something is left to invoice.
+const invoiceStatusVariant = { sent: 'outline', overdue: 'destructive', paid: 'success', cancelled: 'secondary', draft: 'secondary' }
+const offersNewInvoice = computed(() => props.invoices.length === 0 || Number(props.rest) > 0)
+const onlyInvoice = computed(() => props.invoices.length === 1 && !offersNewInvoice.value ? props.invoices[0] : null)
 </script>
 
 <template>
@@ -96,12 +105,15 @@ const showNewJob = ref(false)
           <span>{{ isGroup ? t('project_kind_area') : t('project_kind_' + project.kind) }} · {{ project.code }}</span>
           <Badge v-if="!isGroup" :variant="statusVariant[project.status] ?? 'default'">{{ statusLabel(project.status) }}</Badge>
           <span v-if="project.contact_name">· {{ project.contact_name }}</span>
+          <span v-if="!isGroup && !project.parent" class="text-amber-700 dark:text-amber-300">· {{ t('job_no_group') }}</span>
           <span v-if="project.target_date">· {{ t('project_target_date') }} {{ formatDate(project.target_date) }}</span>
         </div>
       </div>
       <div class="flex flex-wrap items-end gap-2">
         <FormSelect id="year" :model-value="isWholeYear ? year : ''" :options="isWholeYear ? yearOptions : [{ value: '', label: `${formatDate(filters.from)} – ${formatDate(filters.to)}` }, ...yearOptions]" :aria-label="t('year')" class="w-40" @update:model-value="v => v && changeYear(v)" />
         <ExportDropdown :base-url="`/projects/${project.id}/report/export`" :params="exportParams" />
+        <Button v-if="!isGroup && onlyInvoice" as="a" variant="outline" :href="`/invoices/${onlyInvoice.id}`"><FileText class="mr-1 h-4 w-4" /> {{ t('job_view_invoice') }}</Button>
+        <Button v-else-if="!isGroup && can.allocate && offersNewInvoice" as="a" variant="outline" :href="`/invoices/create?project_id=${project.id}`"><FileText class="mr-1 h-4 w-4" /> {{ invoices.length ? t('job_further_invoice') : t('job_create_invoice') }}</Button>
         <Button v-if="can.manage" variant="outline" @click="showForm = true"><Pencil class="mr-1 h-4 w-4" /> {{ t('edit') }}</Button>
         <Button v-if="can.manage && jobs.length === 0" variant="ghost" size="icon" :aria-label="t('delete')" @click="deleteErrors = {}; showDelete = true">
           <Trash2 class="h-4 w-4 text-[hsl(var(--destructive))]" />
@@ -196,6 +208,22 @@ const showNewJob = ref(false)
       </div>
 
       <div class="space-y-4">
+        <Card v-if="!isGroup && invoices.length">
+          <CardHeader><CardTitle>{{ t('invoices') }}</CardTitle></CardHeader>
+          <CardContent>
+            <ul class="divide-y divide-[hsl(var(--border))] text-sm">
+              <li v-for="invoice in invoices" :key="invoice.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
+                <Link :href="`/invoices/${invoice.id}`" class="font-medium hover:underline">{{ invoice.number }}</Link>
+                <span class="flex items-center gap-2">
+                  <span class="tabular-nums">{{ Number(invoice.open) > 0 ? t('job_invoice_open', { amount: formatCurrency(invoice.open) }) : formatCurrency(invoice.total) }}</span>
+                  <Badge :variant="invoiceStatusVariant[invoice.status] ?? 'default'">{{ t('invoice_status_' + invoice.status) }}</Badge>
+                </span>
+              </li>
+            </ul>
+            <p v-if="Number(rest) > 0" class="mt-2 text-xs text-[hsl(var(--muted-foreground))]">{{ t('job_rest_to_invoice', { amount: formatCurrency(rest) }) }}</p>
+          </CardContent>
+        </Card>
+
         <Card v-if="!isGroup">
           <CardHeader><CardTitle>{{ t('project_shares') }}</CardTitle></CardHeader>
           <CardContent>
@@ -241,7 +269,7 @@ const showNewJob = ref(false)
       </div>
     </div>
 
-    <ProjectFormModal :open="showForm" :project="project" :options="options" :can-steer="can.steer" @close="showForm = false" />
+    <ProjectFormModal :open="showForm" :project="project" :options="options" :can-steer="can.steer" :can-invoice="can.allocate" @close="showForm = false" />
     <ProjectFormModal :open="showNewJob" :preset="{ parent_id: project.id }" :options="options" :can-steer="can.steer" @close="showNewJob = false" />
     <ConfirmDialog
       :open="showDelete"

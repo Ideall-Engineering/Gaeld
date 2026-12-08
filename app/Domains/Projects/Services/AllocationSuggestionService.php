@@ -148,8 +148,17 @@ class AllocationSuggestionService
      */
     private function key(int $accountId, string $description): string
     {
+        return self::textKey((string) $accountId, $description);
+    }
+
+    /**
+     * A prefix plus the entry text without numbers, dates and punctuation,
+     * so "Microsoft 365 10/2026" and "Microsoft 365 11/2026" match.
+     */
+    public static function textKey(string $prefix, string $description): string
+    {
         $text = Str::of($description)->lower()->replaceMatches('/[^\pL]+/u', ' ')->squish()->value();
 
-        return $accountId.'|'.$text;
+        return $prefix.'|'.$text;
     }
 }

@@ -29,13 +29,21 @@ use App\Domains\Api\Services\ApiIdempotencyService;
 use App\Domains\Api\Services\JournalEntryApiMapper;
 use App\Domains\Api\Support\ApiIdempotencyReservation;
 use App\Domains\Organizations\Services\CurrentOrganization;
+use App\Domains\Projects\Enums\AcquisitionStatus;
+use App\Domains\Projects\Models\AcquisitionSkip;
 use App\Domains\Projects\Models\Project;
+use App\Domains\Projects\Services\AcquisitionReceiptCheckService;
+use App\Domains\Projects\Services\AcquisitionService;
 use App\Domains\Projects\Support\ProjectsModule;
 use App\Http\Controllers\Controller;
+use App\Support\Money;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * JSON API access to the general journal.
@@ -185,6 +193,8 @@ class JournalEntryApiController extends Controller
         JournalEntryApiMapper $mapper,
         LedgerService $ledger,
         ApiIdempotencyService $idempotency,
+        AcquisitionService $acquisitions,
+        AcquisitionReceiptCheckService $check,
     ): JournalEntryResource|JsonResponse {
         $this->authorize('create', JournalEntry::class);
 
@@ -214,14 +224,54 @@ class JournalEntryApiController extends Controller
             }
 
             $entryData = $mapper->toData($validated, $currentOrganization->id(), $this->mayAllocate($request));
-            $entry = $request->string('status')->value() === 'posted'
-                ? $ledger->postEntry($currentOrganization->id(), $entryData)
-                : $ledger->createDraft($currentOrganization->id(), $entryData);
-            if (($validated['document_url'] ?? null) !== null) {
-                $entry->update(['document_url' => $validated['document_url']]);
-            }
+            $entry = DB::transaction(function () use ($request, $validated, $entryData, $ledger, $currentOrganization, $acquisitions, $check): JournalEntry {
+                $entry = $request->string('status')->value() === 'posted'
+                    ? $ledger->postEntry($currentOrganization->id(), $entryData)
+                    : $ledger->createDraft($currentOrganization->id(), $entryData);
+                if (($validated['document_url'] ?? null) !== null) {
+                    $entry->update(['document_url' => $validated['document_url']]);
+                }
+                // A purchase says whether it is an acquisition (2026-11-03),
+                // an article may stand for one line of it (spec 015).
+                $booked = DB::table('transaction_lines')
+                    ->join('accounts', 'accounts.id', '=', 'transaction_lines.account_id')
+                    ->where('transaction_lines.journal_entry_id', $entry->id)
+                    ->orderBy('transaction_lines.id')
+                    ->get(['transaction_lines.id', 'transaction_lines.debit', 'accounts.code'])
+                    ->values();
+                $withArticle = [];
+                foreach ($validated['acquisitions'] ?? [] as $index => $article) {
+                    $line = isset($article['line']) ? $this->purchaseLine($booked, (int) $article['line'], count($validated['lines']), $check, $index) : null;
+                    $saved = $acquisitions->save(null, $currentOrganization->id(), [
+                        ...array_diff_key($article, ['line' => true]),
+                        'purchased_on' => $entry->date->toDateString(),
+                        'status' => AcquisitionStatus::Delivered->value,
+                        'journal_entry_id' => $entry->id,
+                        'transaction_line_id' => $line?->id,
+                    ], $article['people']);
+                    if ($line !== null && Money::compare((string) $saved->net_amount, Money::of((string) $line->debit)) !== 0) {
+                        throw ValidationException::withMessages(["acquisitions.{$index}.line" => __('app.acquisition_line_invalid')]);
+                    }
+                    if ($line !== null) {
+                        $withArticle[(int) $line->id] = true;
+                    }
+                }
+                if (($validated['no_acquisition'] ?? false) && ($validated['acquisitions'] ?? []) === []) {
+                    $check->skip($currentOrganization->id(), [$entry->id]);
+                } elseif ($validated['no_acquisition'] ?? false) {
+                    $allocated = DB::table('line_allocations')->whereIn('transaction_line_id', $booked->pluck('id'))->pluck('transaction_line_id')->map(fn ($id) => (int) $id)->flip();
+                    $booked->filter(fn (\stdClass $l) => Money::isPositive((string) $l->debit) && $check->isCost((string) $l->code)
+                        && ! isset($allocated[(int) $l->id]) && ! isset($withArticle[(int) $l->id]))
+                        ->each(fn (\stdClass $l) => AcquisitionSkip::withoutGlobalScopes()->firstOrCreate([
+                            'organization_id' => $currentOrganization->id(), 'journal_entry_id' => $entry->id, 'transaction_line_id' => (int) $l->id,
+                        ]));
+                }
+
+                return $entry;
+            });
 
             $response = (new JournalEntryResource($entry->load($this->lineRelations())))
+                ->additional(['meta' => ['acquisition_check' => $this->acquisitionCheck($entry, $validated, $check, $currentOrganization)]])
                 ->response()
                 ->setStatusCode(201);
 
@@ -232,7 +282,56 @@ class JournalEntryApiController extends Controller
             $this->releaseReservation($reservation, $idempotency);
 
             return $this->domainError($exception);
+        } catch (ValidationException $exception) {
+            $this->releaseReservation($reservation, $idempotency);
+
+            throw $exception;
         }
+    }
+
+    /**
+     * The booked line an article names by its index in the request: a
+     * purchase line (debit on an asset or cost account) not allocated to a
+     * person, else the booking is refused.
+     *
+     * @param  Collection<int, \stdClass>  $booked
+     *
+     * @throws ValidationException
+     */
+    private function purchaseLine(Collection $booked, int $index, int $requested, AcquisitionReceiptCheckService $check, int $article): \stdClass
+    {
+        $line = $booked->count() === $requested ? $booked->get($index) : null;
+        $usable = $line !== null
+            && Money::isPositive((string) $line->debit)
+            && ($check->isAsset((string) $line->code) || $check->isCost((string) $line->code))
+            && ! DB::table('line_allocations')->where('transaction_line_id', $line->id)->whereNotNull('employee_id')->exists();
+        if (! $usable) {
+            throw ValidationException::withMessages(["acquisitions.{$article}.line" => __('app.acquisition_line_invalid')]);
+        }
+
+        return $line;
+    }
+
+    /**
+     * Whether a booked purchase is settled as acquisition: recorded with it,
+     * none (general costs), open (a purchase nobody decided on yet) or null
+     * when the entry is no purchase or the projects module is off.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function acquisitionCheck(JournalEntry $entry, array $validated, AcquisitionReceiptCheckService $check, CurrentOrganization $currentOrganization): ?string
+    {
+        if (! ProjectsModule::enabledFor($currentOrganization->get())) {
+            return null;
+        }
+        if (($validated['acquisitions'] ?? []) !== []) {
+            return 'recorded';
+        }
+        if ($validated['no_acquisition'] ?? false) {
+            return 'none';
+        }
+
+        return $entry->is_posted && $check->isOpen($currentOrganization->id(), $entry->id, (int) $entry->date->year) ? 'open' : null;
     }
 
     /**
@@ -470,6 +569,11 @@ class JournalEntryApiController extends Controller
             $this->releaseReservation($reservation, $idempotency);
 
             return $this->domainError($exception);
+        } catch (ValidationException $exception) {
+            // Spec 015: an article that would lose its line refuses the change.
+            $this->releaseReservation($reservation, $idempotency);
+
+            throw $exception;
         }
     }
 

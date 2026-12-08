@@ -72,7 +72,7 @@ class PayrollCalculator
                 )
                 : '0.00';
             $thirteenthSalary = $employee->has_thirteenth_salary && $month === 12
-                ? $baseSalary
+                ? $this->thirteenthSalary($employee, $year)
                 : '0.00';
             $grossSalary = Money::subtract(
                 Money::add($baseSalary, $thirteenthSalary),
@@ -183,6 +183,21 @@ class PayrollCalculator
                 ? '0.00'
                 : Money::percentage($baseSalary, (string) $employee->thirteenth_compensation_rate),
         ];
+    }
+
+    /**
+     * The thirteenth month: a twelfth of the monthly salaries the year paid,
+     * so whoever joins or leaves during the year gets it pro rata (a full
+     * year gives exactly one monthly salary).
+     */
+    private function thirteenthSalary(Employee $employee, int $year): string
+    {
+        $earned = '0.00';
+        for ($month = 1; $month <= 12; $month++) {
+            $earned = Money::add($earned, $this->proRataGross($employee, $month, $year));
+        }
+
+        return Money::divideRounded($earned, '12');
     }
 
     /**

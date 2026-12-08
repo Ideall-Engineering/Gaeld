@@ -15,6 +15,7 @@ use App\Domains\Invoicing\Enums\RecurrenceFrequency;
 use App\Domains\Projects\DTOs\LineAllocationData;
 use App\Domains\Projects\Enums\BudgetGroupKind;
 use App\Domains\Projects\Models\BudgetGroup;
+use App\Domains\Projects\Models\LineAllocation;
 use App\Domains\Projects\Services\PlanActualService;
 use App\Domains\Projects\Services\SteeringService;
 use App\Domains\Users\Models\User;
@@ -165,6 +166,35 @@ class PlanActualTest extends TestCase
         $this->assertSame('0.00', $rows[1]['at_jobs']);
         $this->assertSame((string) $this->bank->code, $rows[0]['counter']);
         $this->assertSame([], $rows[1]['jobs']);
+        // What the general costs page needs to show and change the allocation.
+        $this->assertSame([$customer->name.' 60 %'], $rows[0]['assigned']);
+        $this->assertSame('200.00', $rows[0]['debit']);
+        $this->assertSame('0', $rows[0]['credit']);
+        $this->assertSame($customer->id, $rows[0]['allocations'][0]['project_id']);
+        $this->assertSame([], $rows[1]['assigned']);
+    }
+
+    public function test_bookings_of_a_block_move_to_a_job_without_touching_other_lines_of_the_entry(): void
+    {
+        $group = $this->group('Software', [$this->software1], '1000.00');
+        $job = $this->makeProject('JOB');
+        $entry = app(LedgerService::class)->postEntry($this->organization->id, new JournalEntryData('2026-03-01', 'TWO', 'x', [
+            new JournalLineData(accountId: (string) $this->software1->id, debit: '200.00', credit: '0'),
+            new JournalLineData(accountId: (string) $this->marketing->id, debit: '50.00', credit: '0'),
+            new JournalLineData(accountId: (string) $this->bank->id, debit: '0', credit: '250.00'),
+        ]));
+        $line = $this->actAsOrg()->getJson("/projects/plan/{$group->id}/lines")->json('rows.0');
+
+        $this->actAsOrg()->post('/accounting/journal-entry-allocations/bulk', [
+            'entry_ids' => [$entry->id],
+            'line_ids' => [$line['line_id']],
+            'project_id' => $job->id,
+            'overwrite' => true,
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame([$job->name], $this->actAsOrg()->getJson("/projects/plan/{$group->id}/lines")->json('rows.0.assigned'));
+        $marketingLine = $entry->lines()->where('account_id', $this->marketing->id)->sole();
+        $this->assertSame(0, LineAllocation::query()->where('transaction_line_id', $marketingLine->id)->count());
     }
 
     public function test_accounts_with_costs_outside_any_block_are_listed(): void
@@ -198,14 +228,18 @@ class PlanActualTest extends TestCase
         $this->assertNull($group->plan_amount);
         $this->assertSame([$this->software1->id], $group->accounts->pluck('id')->all());
 
-        // Spec 010: the blocks live on the jobs page; the old address leads there.
-        $this->actAsOrg()->get('/projects/plan?year=2026')->assertRedirect('/projects?year=2026#general-costs');
-        $this->actAsOrg()->get('/projects?year=2026')
+        // The blocks live on the general costs page (2026-10-21, no longer
+        // below the jobs); the old address leads there.
+        $this->actAsOrg()->get('/projects/plan?year=2026')->assertRedirect('/projects/general-costs?year=2026');
+        $this->actAsOrg()->get('/projects/general-costs?year=2026')
             ->assertOk()
-            ->assertInertia(fn (AssertableInertia $page) => $page->component('Projects/Index')
-                ->where('plan.groups.0.name', 'Software & SaaS')
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Projects/GeneralCosts')
+                ->where('groups.0.name', 'Software & SaaS')
+                ->where('canManage', true)
                 ->has('blockOptions.accounts')
                 ->has('blockOptions.kinds'));
+        $this->actAsOrg()->get('/projects?year=2026')
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Projects/Index')->missing('plan'));
         $this->assertStringContainsString('Software & SaaS', $this->actAsOrg()->get('/projects/plan/export?year=2026')->streamedContent());
 
         $this->actAsOrg()->delete("/projects/plan/{$group->id}")->assertSessionHasNoErrors();
@@ -227,14 +261,14 @@ class PlanActualTest extends TestCase
         $this->assertSame([$this->software1->id], $groups[1]->accounts->pluck('id')->all());
     }
 
-    public function test_a_viewer_sees_the_plan_but_cannot_change_it(): void
+    public function test_a_viewer_neither_sees_nor_changes_the_blocks(): void
     {
         $viewer = User::factory()->create(['onboarding_completed_at' => now()]);
         $this->organization->users()->attach($viewer->id, ['role' => 'viewer']);
         $this->assignOrganizationRole($viewer, $this->organization, 'viewer');
         $session = ['current_organization_id' => $this->organization->id];
 
-        $this->actingAs($viewer)->withSession($session)->get('/projects')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page->has('plan.groups'));
+        $this->actingAs($viewer)->withSession($session)->get('/projects/general-costs')->assertForbidden();
         $this->actingAs($viewer)->withSession($session)->post('/projects/plan', ['year' => 2026, 'name' => 'X', 'kind' => 'running'])->assertForbidden();
     }
 

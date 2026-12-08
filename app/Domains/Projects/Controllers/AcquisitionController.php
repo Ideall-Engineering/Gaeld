@@ -8,7 +8,10 @@ use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Queries\ProjectQuery;
 use App\Domains\Projects\Requests\AcquisitionRequest;
+use App\Domains\Projects\Services\AcquisitionReceiptCheckService;
 use App\Domains\Projects\Services\AcquisitionService;
+use App\Domains\Projects\Services\PurchaseCarrierService;
+use App\Domains\Projects\Services\PurchaseSuggestionService;
 use App\Http\Controllers\Concerns\AnswersApiCalls;
 use App\Http\Controllers\Controller;
 use App\Support\CsvExportService;
@@ -26,7 +29,7 @@ class AcquisitionController extends Controller
 {
     use AnswersApiCalls;
 
-    public function index(Request $request, AcquisitionService $acquisitions, CurrentOrganization $currentOrg): Response
+    public function index(Request $request, AcquisitionService $acquisitions, AcquisitionReceiptCheckService $check, CurrentOrganization $currentOrg): Response
     {
         $this->authorize('viewAny', Project::class);
 
@@ -40,11 +43,34 @@ class AcquisitionController extends Controller
             'year' => $year,
             'filters' => ['employee_id' => $filters['employee_id'] ?? '', 'status' => $filters['status'] ?? ''],
             'overview' => $acquisitions->overview($currentOrg->id(), $year, $filters['employee_id'] ?? null, $filters['status'] ?? null),
+            // Receipts whose articles no longer match them, as after a credit note.
+            'mismatches' => $check->mismatches($currentOrg->id(), $year),
+            // Spec 014: who bears each purchase, open ones with a suggestion.
+            'purchases' => $this->purchases($currentOrg->id(), $year),
+            // A purchase that is no acquisition goes to its job right here.
+            'projects' => ProjectQuery::options(),
             'employees' => ProjectQuery::employeeOptions(),
             'defaultVatRate' => AcquisitionService::DEFAULT_VAT_RATE,
             'deadlineDays' => AcquisitionService::DEADLINE_DAYS,
-            'can' => ['manage' => $request->user()?->can('create', Project::class) ?? false],
+            'can' => [
+                'manage' => $request->user()?->can('create', Project::class) ?? false,
+                'allocate' => $request->user()?->can('allocate', Project::class) ?? false,
+            ],
         ]);
+    }
+
+    /**
+     * The purchases of the year by carrier, the open ones with a suggestion.
+     *
+     * @return array<string, mixed>
+     */
+    private function purchases(string $organizationId, int $year): array
+    {
+        $overview = app(PurchaseCarrierService::class)->overview($organizationId, $year);
+        $suggestions = app(PurchaseSuggestionService::class)->forOpen($organizationId, $year, $overview['open']);
+        $overview['open'] = array_map(fn (array $row) => [...$row, 'suggestion' => $suggestions[(int) $row['transaction_line_id']] ?? null], $overview['open']);
+
+        return $overview;
     }
 
     public function store(AcquisitionRequest $request, AcquisitionService $acquisitions, CurrentOrganization $currentOrg): RedirectResponse
@@ -65,6 +91,38 @@ class AcquisitionController extends Controller
         $acquisitions->save($acquisition, $acquisition->organization_id, $validated, $validated['people']);
 
         return $this->answer(__('app.saved'), ['id' => $acquisition->id]);
+    }
+
+    /**
+     * Mark an article returned, all of it or part of the quantity.
+     */
+    public function returnPart(Request $request, Acquisition $acquisition, AcquisitionService $acquisitions): RedirectResponse|JsonResponse
+    {
+        $this->authorize('create', Project::class);
+
+        $validated = $request->validate([
+            'quantity' => ['required', 'numeric', 'gt:0', 'lte:'.(float) $acquisition->quantity],
+            'note' => ['nullable', 'string', 'max:500'],
+        ]);
+        $returned = $acquisitions->returnPart($acquisition, (string) $validated['quantity'], $validated['note'] ?? null);
+
+        return $this->answer(__('app.saved'), ['id' => $returned->id]);
+    }
+
+    /**
+     * Set purchases aside as no acquisition: their costs are general costs.
+     */
+    public function skip(Request $request, AcquisitionReceiptCheckService $check, CurrentOrganization $currentOrg): RedirectResponse|JsonResponse
+    {
+        $this->authorize('create', Project::class);
+
+        $validated = $request->validate([
+            'journal_entry_ids' => ['required', 'array', 'min:1', 'max:500'],
+            'journal_entry_ids.*' => ['uuid'],
+        ]);
+        $check->skip($currentOrg->id(), $validated['journal_entry_ids']);
+
+        return $this->answer(__('app.saved'));
     }
 
     public function destroy(Acquisition $acquisition): RedirectResponse|JsonResponse

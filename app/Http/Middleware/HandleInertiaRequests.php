@@ -54,6 +54,7 @@ class HandleInertiaRequests extends Middleware
                 'newToken' => $request->session()->get('newToken'),
                 'webhookSecret' => $request->session()->get('webhookSecret'),
                 'billing_checkout' => $request->session()->get('billing_checkout'),
+                'purchase_undo' => $request->session()->get('purchase_undo'),
             ],
             'twoFactor' => fn () => $request->session()->get('twoFactor'),
             'systemMessage' => FeatureFlag::isSaas()

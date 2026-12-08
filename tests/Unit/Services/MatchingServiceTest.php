@@ -154,6 +154,75 @@ class MatchingServiceTest extends TestCase
         ]);
     }
 
+    public function test_a_second_instalment_matches_the_open_rest_of_an_invoice(): void
+    {
+        $service = app(MatchingService::class);
+        $customer = $this->createCustomer('Initech AG');
+        $invoice = Invoice::create([
+            'organization_id' => $this->organization->id,
+            'customer_id' => $customer->id,
+            'number' => 'INV-2026-020',
+            'status' => InvoiceStatus::Sent,
+            'issue_date' => '2026-03-01',
+            'due_date' => '2026-03-31',
+            'subtotal' => 1000.00,
+            'vat_amount' => 0,
+            'total' => 1000.00,
+            'currency' => 'CHF',
+        ]);
+        $invoice->payments()->create([
+            'organization_id' => $this->organization->id,
+            'amount' => '600.00',
+            'payment_date' => '2026-03-10',
+            'payment_method' => 'bank',
+        ]);
+
+        $transaction = $this->createTransaction([
+            'amount' => 400.00,
+            'debtor_name' => 'Initech AG',
+            'reference' => null,
+        ]);
+
+        $matches = $service->findAndStoreMatches($transaction);
+
+        $this->assertCount(1, $matches);
+        $this->assertSame($invoice->id, $matches->first()->invoice_id);
+        $this->assertSame(MatchConfidence::AmountAndCustomer->value, $matches->first()->confidence);
+    }
+
+    public function test_a_rate_amount_is_suggested(): void
+    {
+        $service = app(MatchingService::class);
+        $customer = $this->createCustomer('Rates AG');
+        $invoice = Invoice::create([
+            'organization_id' => $this->organization->id,
+            'customer_id' => $customer->id,
+            'number' => 'INV-2026-021',
+            'status' => InvoiceStatus::Sent,
+            'issue_date' => '2026-03-01',
+            'due_date' => '2026-03-31',
+            'subtotal' => 1500.00,
+            'vat_amount' => 121.50,
+            'total' => 1621.50,
+            'currency' => 'CHF',
+        ]);
+        foreach ([['2026-03-31', '600.00'], ['2026-04-30', '600.00'], ['2026-05-31', '421.50']] as $index => [$date, $amount]) {
+            $invoice->installments()->create(['organization_id' => $this->organization->id, 'position' => $index + 1, 'due_date' => $date, 'amount' => $amount]);
+        }
+
+        $transaction = $this->createTransaction([
+            'amount' => 600.00,
+            'debtor_name' => 'Rates AG',
+            'reference' => null,
+        ]);
+
+        $matches = $service->findAndStoreMatches($transaction);
+
+        $this->assertCount(1, $matches);
+        $this->assertSame($invoice->id, $matches->first()->invoice_id);
+        $this->assertSame(MatchConfidence::AmountAndCustomer->value, $matches->first()->confidence);
+    }
+
     public function test_debit_transactions_do_not_create_matches(): void
     {
         $service = app(MatchingService::class);

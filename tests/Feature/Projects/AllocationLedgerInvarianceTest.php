@@ -166,6 +166,8 @@ class AllocationLedgerInvarianceTest extends TestCase
     {
         return TransactionLine::query()
             ->where('journal_entry_id', $entry->id)
+            // Only the lines that count for jobs and people take allocations.
+            ->whereHas('account', fn ($q) => $q->whereIn('type', LineAllocationService::COUNTED_TYPES))
             ->pluck('id')
             ->mapWithKeys(fn ($id) => [(int) $id => $allocations()])
             ->all();

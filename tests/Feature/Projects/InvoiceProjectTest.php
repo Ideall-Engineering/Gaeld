@@ -32,7 +32,6 @@ use App\Domains\Projects\Models\InvoiceProject;
 use App\Domains\Projects\Models\LineAllocation;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Services\InvoiceProjectService;
-use App\Domains\Projects\Services\LineAllocationService;
 use App\Domains\Projects\Services\ProjectOverviewService;
 use App\Support\Money;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -116,9 +115,11 @@ class InvoiceProjectTest extends TestCase
         $this->assertEquals($invoiceBefore, (array) DB::table('invoices')->where('id', $invoice->id)->first(), 'The invoice record stays untouched.');
         $this->assertSame(1, JournalEntry::query()->whereKey($invoice->journal_entry_id)->value('revision'));
 
+        // A booked invoice is never without a job: cleared, it gets its own.
         $this->actAsOrg()->put("/invoices/{$invoice->id}/project", ['project_id' => null])->assertSessionHasNoErrors();
-        $this->assertSame(0, LineAllocation::count());
-        $this->assertSame(0, InvoiceProject::count());
+        $own = InvoiceProject::sole()->cost_center_id;
+        $this->assertNotContains($own, [$other->id, $this->website->id]);
+        $this->assertSame($own, LineAllocation::sole()->cost_center_id);
     }
 
     public function test_a_credit_note_keeps_the_project_of_its_invoice(): void
@@ -193,9 +194,9 @@ class InvoiceProjectTest extends TestCase
             reference: null,
         ));
         $bankLine = TransactionLine::query()->where('journal_entry_id', $payment->journal_entry_id)->where('account_id', $this->bankAccount->id)->sole();
-        app(LineAllocationService::class)->replaceForEntry(JournalEntry::findOrFail($payment->journal_entry_id), [
-            $bankLine->id => [new LineAllocationData(projectId: $this->website->id, employeeId: null)],
-        ], AllocationSource::Manual);
+        // A payment has no line that counts for jobs; an allocation from
+        // before that rule still follows its line.
+        LineAllocation::create(['organization_id' => $this->organization->id, 'transaction_line_id' => $bankLine->id, 'cost_center_id' => $this->website->id, 'share' => '100', 'source' => AllocationSource::Manual]);
 
         $updated = app(UpdatePaymentDateAction::class)->execute($invoice, $payment, '2026-04-15');
 
@@ -231,13 +232,13 @@ class InvoiceProjectTest extends TestCase
         $this->assertSame('500.00', $web['received']);
         $this->assertSame(Money::subtract((string) $invoice->total, '500.00'), $web['open']);
         $this->assertSame('partial', $web['payment']);
-        $this->assertSame('critical', $web['deadline']);
+        $this->assertSame('done', $web['deadline'], 'Its invoice is out.');
         $this->assertSame('AREA Project AREA', $web['area']);
 
         $this->assertSame('1300.00', $rows['AREA']['net'], 'An area shows the sum of its projects.');
         $this->assertSame('1300.00', $overview['totals']['net'], 'Areas are not counted twice in the totals.');
         $byStatus = array_column($overview['by_status'], null, 'key');
-        $this->assertSame('2000.00', $byStatus['in_progress']['expected']);
+        $this->assertSame('2000.00', $byStatus['invoiced']['expected']);
         $this->assertSame('1300.00', array_column($overview['by_area'], null, 'key')['AREA Project AREA']['net']);
     }
 
@@ -250,6 +251,7 @@ class InvoiceProjectTest extends TestCase
             ['2026-06-16', ProjectStatus::Possible, 'on_track'],
             [null, ProjectStatus::Possible, 'none'],
             ['2026-01-01', ProjectStatus::Done, 'done'],
+            ['2026-01-01', ProjectStatus::Invoiced, 'done'],
             ['2026-01-01', ProjectStatus::Lost, 'done'],
         ];
 
@@ -276,8 +278,12 @@ class InvoiceProjectTest extends TestCase
 
     public function test_unallocated_lines_come_with_suggestions_and_can_be_taken_over(): void
     {
-        // 1. an invoice without project of a customer with one open project
-        app(FinalizeInvoiceAction::class)->execute($this->createInvoice());
+        // 1. an invoice without project of a customer with one open project,
+        // booked before every invoice got a job of its own
+        $invoice = app(FinalizeInvoiceAction::class)->execute($this->createInvoice());
+        $own = InvoiceProject::query()->where('invoice_id', $invoice->id)->value('cost_center_id');
+        InvoiceProject::query()->where('invoice_id', $invoice->id)->delete();
+        LineAllocation::query()->where('cost_center_id', $own)->delete();
         // 2. a cost like one allocated before
         app(LedgerService::class)->postEntry($this->org->id, new JournalEntryData('2026-02-10', 'SW-1', 'Software 01/2026', [
             new JournalLineData(accountId: (string) $this->expenseAccount->id, debit: '30.00', credit: '0', allocations: $this->whole($this->area)),
@@ -317,6 +323,49 @@ class InvoiceProjectTest extends TestCase
 
         $this->actAsOrg()->delete("/projects/{$other->id}")->assertSessionHasErrors('project');
         $this->assertNotNull($other->fresh());
+    }
+
+    public function test_a_project_whose_only_invoice_was_deleted_is_deleted(): void
+    {
+        $other = $this->makeProject('LINKED');
+        $draft = $this->createInvoice();
+        app(InvoiceProjectService::class)->assign($draft, $other->id);
+        $draft->delete();
+
+        $this->actAsOrg()->delete("/projects/{$other->id}")->assertSessionHasNoErrors();
+        $this->assertNull($other->fresh());
+    }
+
+    public function test_deleting_a_draft_asks_about_the_empty_job_made_for_it(): void
+    {
+        $draft = $this->createInvoice('INV-2026-009');
+        $job = app(InvoiceProjectService::class)->createJobFor($draft);
+
+        $this->actAsOrg()->get("/invoices/{$draft->id}")
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ownJob.code', $job->code));
+        $this->actAsOrg()->get('/invoices')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ownJobs.'.$draft->id, $job->code));
+
+        $this->actAsOrg()->delete("/invoices/{$draft->id}", ['with_job' => true])->assertSessionHasNoErrors();
+
+        $this->assertSoftDeleted($draft);
+        $this->assertNull($job->fresh());
+    }
+
+    public function test_the_job_of_a_deleted_draft_stays_unless_asked_or_in_use(): void
+    {
+        $kept = $this->createInvoice('INV-2026-010');
+        $keptJob = app(InvoiceProjectService::class)->createJobFor($kept);
+        $this->actAsOrg()->delete("/invoices/{$kept->id}")->assertSessionHasNoErrors();
+        $this->assertNotNull($keptJob->fresh());
+
+        $used = $this->createInvoice('INV-2026-011');
+        $usedJob = app(InvoiceProjectService::class)->createJobFor($used);
+        app(InvoiceProjectService::class)->assign($this->createInvoice('INV-2026-012'), $usedJob->id);
+        $this->actAsOrg()->get("/invoices/{$used->id}")
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ownJob', null));
+        $this->actAsOrg()->delete("/invoices/{$used->id}", ['with_job' => true])->assertSessionHasNoErrors();
+        $this->assertNotNull($usedJob->fresh(), 'Another invoice is on the job.');
     }
 
     public function test_a_credit_note_reduces_invoiced_and_open(): void

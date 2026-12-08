@@ -11,14 +11,14 @@
     "devDependencies": {
         "@inertiajs/vue3": "^3.7.0",
         "@playwright/test": "^1.55.0",
-        "@sentry/vite-plugin": "^5.4.0",
+        "@sentry/vite-plugin": "^5.4.1",
         "@tailwindcss/vite": "^4.3.3",
         "@vitejs/plugin-vue": "^6.0.8",
         "autoprefixer": "^10.5.5",
         "laravel-vite-plugin": "^3.2.0",
         "postcss": "^8.5.28",
         "tailwindcss": "^4.3.3",
-        "vite": "^8.2.2"
+        "vite": "^8.4.1"
     },
     "dependencies": {
         "@simplewebauthn/browser": "^14.0.0",
@@ -32,6 +32,6 @@
         "vanilla-cookieconsent": "^3.1.0",
         "vue": "^3.5.42",
         "vue-chartjs": "^5.3.4",
-        "zod": "^4.5.4"
+        "zod": "^4.6.7"
     }
 }
