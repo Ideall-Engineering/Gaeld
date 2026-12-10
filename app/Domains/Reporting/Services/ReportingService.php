@@ -66,9 +66,9 @@ class ReportingService
     ): array {
         // Versioned because the shape and the figures have both changed: v2 gave
         // the account rows a uuid to be followed by, v3 moved them off the ledger
-        // basis. A key left unchanged would serve the old answer for the rest of
-        // the cache window.
-        $cacheKey = "pnl:v3:{$organizationId}:{$fromDate}:{$toDate}";
+        // basis, v4 sums them exactly (upstream v3.9.0). A key left unchanged
+        // would serve the old answer for the rest of the cache window.
+        $cacheKey = "pnl:v4:{$organizationId}:{$fromDate}:{$toDate}";
         if ($compareFrom && $compareTo) {
             $cacheKey .= ":vs:{$compareFrom}:{$compareTo}";
         }
@@ -78,8 +78,8 @@ class ReportingService
             $revenue = $this->accountsWithBalances($organizationId, AccountType::Revenue, $fromDate, $toDate, self::PROFIT_AND_LOSS_BASIS);
             $expenses = $this->accountsWithBalances($organizationId, AccountType::Expense, $fromDate, $toDate, self::PROFIT_AND_LOSS_BASIS);
 
-            $totalRevenue = $revenue->sum('balance');
-            $totalExpenses = $expenses->sum('balance');
+            $totalRevenue = $this->sumBalances($revenue);
+            $totalExpenses = $this->sumBalances($expenses);
 
             $result = [
                 'period' => ['from' => $fromDate, 'to' => $toDate],
@@ -115,7 +115,7 @@ class ReportingService
      */
     public function balanceSheet(string $organizationId, string $asOfDate, ?string $compareAsOfDate = null): array
     {
-        $cacheKey = "bs:v2:{$organizationId}:{$asOfDate}";
+        $cacheKey = "bs:v4:{$organizationId}:{$asOfDate}";
         if ($compareAsOfDate) {
             $cacheKey .= ":vs:{$compareAsOfDate}";
         }
@@ -149,7 +149,7 @@ class ReportingService
 
             $sections[$type->value] = [
                 'accounts' => $accounts->values()->toArray(),
-                'total' => $accounts->sum('balance'),
+                'total' => $this->sumBalances($accounts),
             ];
         }
 
@@ -162,7 +162,7 @@ class ReportingService
         // sheet would count the year twice.
         $revenue = $this->accountsWithBalances($organizationId, AccountType::Revenue, $fiscalYearStart, $asOfDate, StatementBasis::Ledger);
         $expenses = $this->accountsWithBalances($organizationId, AccountType::Expense, $fiscalYearStart, $asOfDate, StatementBasis::Ledger);
-        $currentYearResult = Money::subtract((string) $revenue->sum('balance'), (string) $expenses->sum('balance'));
+        $currentYearResult = Money::subtract($this->sumBalances($revenue), $this->sumBalances($expenses));
 
         if (! Money::isZero($currentYearResult)) {
             $sections[AccountType::Equity->value]['accounts'][] = [
@@ -231,8 +231,8 @@ class ReportingService
         $compRevenue = $this->accountsWithBalances($organizationId, AccountType::Revenue, $compareFrom, $compareTo, self::PROFIT_AND_LOSS_BASIS);
         $compExpenses = $this->accountsWithBalances($organizationId, AccountType::Expense, $compareFrom, $compareTo, self::PROFIT_AND_LOSS_BASIS);
 
-        $compTotalRevenue = $compRevenue->sum('balance');
-        $compTotalExpenses = $compExpenses->sum('balance');
+        $compTotalRevenue = $this->sumBalances($compRevenue);
+        $compTotalExpenses = $this->sumBalances($compExpenses);
         $compNetProfit = Money::subtract((string) $compTotalRevenue, (string) $compTotalExpenses);
 
         $result['comparison'] = [
@@ -287,6 +287,12 @@ class ReportingService
                 'balance' => $this->ledgerService->accountBalance($account->id, $fromDate, $toDate, $basis),
             ])
             ->filter(fn ($accountRow) => ! Money::isZero((string) $accountRow['balance']));
+    }
+
+    /** @param Collection<int, mixed> $accounts */
+    private function sumBalances(Collection $accounts): string
+    {
+        return $accounts->reduce(fn (string $total, array $row): string => Money::add($total, (string) $row['balance']), '0.00');
     }
 
     /**
@@ -366,7 +372,7 @@ class ReportingService
      */
     public function cashFlow(string $organizationId, string $fromDate, string $toDate): array
     {
-        $cacheKey = "cashflow:{$organizationId}:{$fromDate}:{$toDate}";
+        $cacheKey = "cashflow:v2:{$organizationId}:{$fromDate}:{$toDate}";
         $orgTag = "org:{$organizationId}:reports";
 
         return Cache::tags([$orgTag])->remember($cacheKey, now()->addMinutes(30), function () use ($organizationId, $fromDate, $toDate) {
@@ -551,19 +557,11 @@ class ReportingService
      * Annotate each account row with budget amount, variance, and variance percentage.
      *
      * @param  array<int, array<string, mixed>>  $accounts
-     * @param  Collection<string, Budget>  $budgets
-     * @param  Collection<string, string>  $accountIdsByCode
-     */
-    /**
+     * @param  Collection<int, Budget>  $budgets
+     * @param  Collection<int|string, int>  $accountIdsByCode
      * @return array<int, array<string, mixed>>
      */
-    /**
-     * @param  array<string, mixed>  $accounts
-     * @param  Collection<int, mixed>  $budgets
-     * @param  array<string, string>  $accountIdsByCode
-     * @return array<string, mixed>
-     */
-    private function applyBudgetToAccounts(array $accounts, $budgets, $accountIdsByCode, int $months): array
+    private function applyBudgetToAccounts(array $accounts, Collection $budgets, Collection $accountIdsByCode, int $months): array
     {
         return array_map(function (array $account) use ($budgets, $accountIdsByCode, $months): array {
             $accountId = $accountIdsByCode[$account['code']] ?? null;

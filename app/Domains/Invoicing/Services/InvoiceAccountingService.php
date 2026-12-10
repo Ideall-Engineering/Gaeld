@@ -7,15 +7,20 @@ use App\Domains\Accounting\DTOs\JournalEntryData;
 use App\Domains\Accounting\DTOs\JournalLineData;
 use App\Domains\Accounting\Enums\VatEntryType;
 use App\Domains\Accounting\Models\VatEntry;
+use App\Domains\Accounting\Services\CurrencyConversionService;
 use App\Domains\Accounting\Services\LedgerQueryService;
 use App\Domains\Accounting\Services\LedgerService;
 use App\Domains\Accounting\Services\VatPeriodLockService;
+use App\Domains\Api\Enums\WebhookEvent;
+use App\Domains\Api\Services\WebhookService;
 use App\Domains\Banking\Models\BankTransaction;
 use App\Domains\Invoicing\DTOs\RecordPaymentData;
 use App\Domains\Invoicing\Enums\InvoiceLineType;
 use App\Domains\Invoicing\Enums\InvoiceStatus;
 use App\Domains\Invoicing\Enums\InvoiceType;
 use App\Domains\Invoicing\Enums\PaymentMethod;
+use App\Domains\Invoicing\Exceptions\InvalidInvoiceStateException;
+use App\Domains\Invoicing\Exceptions\InvalidPaymentException;
 use App\Domains\Invoicing\Models\Invoice;
 use App\Domains\Invoicing\Models\InvoiceLine;
 use App\Domains\Invoicing\Models\InvoicePayment;
@@ -34,11 +39,13 @@ use Illuminate\Support\Str;
 class InvoiceAccountingService
 {
     public function __construct(
+        private WebhookService $webhooks,
         private LedgerService $ledgerService,
         private LedgerQueryService $ledgerQuery,
         private VatPeriodLockService $vatPeriodLocks,
         private LineAllocationService $allocations,
         private InvoiceProjectService $invoiceProjects,
+        private CurrencyConversionService $currencies,
     ) {}
 
     /**
@@ -59,69 +66,88 @@ class InvoiceAccountingService
     public function postToLedger(Invoice $invoice): Invoice
     {
         return DB::transaction(function () use ($invoice) {
+            $invoice->refreshForUpdate();
+            if ($invoice->trashed() || $invoice->status !== InvoiceStatus::Draft) {
+                throw new InvalidInvoiceStateException("Only draft invoices can be finalized (current: {$invoice->status->value}).");
+            }
+
             $orgId = $invoice->organization_id;
-            $invoice->load('lines.vatRate');
+            $invoice->load('lines.vatRate', 'organization');
 
             $isCreditNote = $invoice->type === InvoiceType::CreditNote;
+            $ledgerCurrency = strtoupper((string) ($invoice->organization->currency ?: 'CHF'));
+            $documentCurrency = strtoupper((string) ($invoice->currency ?: $ledgerCurrency));
+            $rate = $this->currencies->rate(
+                $orgId,
+                $documentCurrency,
+                $ledgerCurrency,
+                $invoice->issue_date->toDateString(),
+            );
+            $toLedger = fn (string $amount): string => Money::round(Money::multiply($amount, $rate));
 
             $ar = $this->ledgerQuery->resolveAccount($orgId, AccountCode::ACCOUNTS_RECEIVABLE);
             $revenue = $this->ledgerQuery->resolveAccount($orgId, AccountCode::REVENUE);
 
             $lines = [];
 
-            // For credit notes, amounts are negative — use absolute values and swap debit/credit
-            $invoiceTotal = $isCreditNote
-                ? Money::absoluteAmount((string) $invoice->total)
-                : (string) $invoice->total;
-
-            // AR line: Debit for invoice, Credit for credit note
-            $lines[] = new JournalLineData(
-                accountId: (string) $ar->id,
-                debit: $isCreditNote ? '0' : $invoiceTotal,
-                credit: $isCreditNote ? $invoiceTotal : '0',
-                description: 'Accounts Receivable',
-            );
-
-            // Group invoice lines by VAT rate to create separate revenue + VAT entries
+            // Group invoice lines by VAT rate to create separate revenue + VAT entries.
+            // The receivable is the sum of those converted lines so rounding cannot
+            // leave the entry unbalanced.
             $groupedByVat = $invoice->lines->groupBy(fn ($line) => $line->vat_rate_id ?? 'none');
 
             foreach ($groupedByVat as $vatRateId => $invoiceLines) {
                 ['netAmount' => $netAmount, 'vatAmount' => $vatAmount] = $this->calculateGroupTotals($invoiceLines);
+                $netAmount = $toLedger($netAmount);
+                $vatAmount = $toLedger($vatAmount);
 
                 // Revenue line: Credit for invoice, Debit for credit note
-                if (Money::isPositive($netAmount)) {
+                if (! Money::isZero($netAmount)) {
                     $vatLabel = $vatRateId !== 'none' && $invoiceLines->first()->vatRate
                         ? " ({$invoiceLines->first()->vatRate->name})"
                         : '';
                     $lines[] = new JournalLineData(
                         accountId: (string) $revenue->id,
-                        debit: $isCreditNote ? $netAmount : '0',
-                        credit: $isCreditNote ? '0' : $netAmount,
+                        debit: $isCreditNote !== Money::isNegative($netAmount) ? Money::absoluteAmount($netAmount) : '0',
+                        credit: $isCreditNote !== Money::isNegative($netAmount) ? '0' : Money::absoluteAmount($netAmount),
                         description: "Revenue{$vatLabel}",
                     );
                 }
 
                 // VAT line: Credit for invoice, Debit for credit note
-                if (Money::isPositive($vatAmount)) {
+                if (! Money::isZero($vatAmount)) {
                     $vatOutputAccount = $this->ledgerQuery->resolveAccount($orgId, AccountCode::VAT_OUTPUT);
                     $rateName = $invoiceLines->first()->vatRate->name ?? 'VAT';
                     $lines[] = new JournalLineData(
                         accountId: (string) $vatOutputAccount->id,
-                        debit: $isCreditNote ? $vatAmount : '0',
-                        credit: $isCreditNote ? '0' : $vatAmount,
+                        debit: $isCreditNote !== Money::isNegative($vatAmount) ? Money::absoluteAmount($vatAmount) : '0',
+                        credit: $isCreditNote !== Money::isNegative($vatAmount) ? '0' : Money::absoluteAmount($vatAmount),
                         description: "VAT Output — {$rateName}",
                     );
                 }
             }
 
+            $invoiceTotal = '0';
+            foreach ($lines as $line) {
+                $invoiceTotal = Money::add($invoiceTotal, Money::subtract($line->credit, $line->debit));
+            }
+            array_unshift($lines, new JournalLineData(
+                accountId: (string) $ar->id,
+                debit: Money::isPositive($invoiceTotal) ? $invoiceTotal : '0',
+                credit: Money::isNegative($invoiceTotal) ? Money::absoluteAmount($invoiceTotal) : '0',
+                description: 'Accounts Receivable',
+            ));
+
             $docType = $isCreditNote ? 'Credit Note' : 'Invoice';
+            $fxNote = $documentCurrency === $ledgerCurrency
+                ? ''
+                : sprintf(' [%s %s @ %s %s]', $invoice->total, $documentCurrency, $rate, $ledgerCurrency);
             $reference = $this->resolveReference($invoice);
             $issueDate = $invoice->issue_date->toDateString();
             $journalEntry = $this->ledgerService->postEntry($orgId, new JournalEntryData(
                 // Finalized again after a correction: see correctionDate().
                 date: $reference === $invoice->number ? $issueDate : $this->correctionDate($orgId, $issueDate),
                 reference: $reference,
-                description: "{$docType} {$invoice->number} — ".($invoice->customer->name ?? 'N/A'),
+                description: "{$docType} {$invoice->number} — ".($invoice->customer->name ?? 'N/A').$fxNote,
                 lines: $lines,
             ));
 
@@ -132,8 +158,10 @@ class InvoiceAccountingService
                 }
 
                 ['netAmount' => $netAmount, 'vatAmount' => $vatAmount] = $this->calculateGroupTotals($invoiceLines);
+                $netAmount = $toLedger($netAmount);
+                $vatAmount = $toLedger($vatAmount);
 
-                if (Money::isPositive($vatAmount)) {
+                if (! Money::isZero($vatAmount)) {
                     VatEntry::create([
                         'journal_entry_id' => $journalEntry->id,
                         'vat_rate_id' => $vatRateId,
@@ -152,6 +180,8 @@ class InvoiceAccountingService
 
             // Spec 009: the revenue lines belong to the invoice's project.
             $this->invoiceProjects->allocateEntry($invoice, $journalEntry);
+
+            $this->webhooks->dispatchInvoice($invoice, WebhookEvent::InvoiceFinalized);
 
             return $invoice->fresh(['lines', 'customer', 'journalEntry.lines']);
         });
@@ -243,21 +273,93 @@ class InvoiceAccountingService
         $bankAccountCode = $data->bankAccountCode ?? AccountCode::BANK_CASH;
 
         return DB::transaction(function () use ($invoice, $data, $bankAccountCode) {
+            $invoice->refreshForUpdate();
+            if ($invoice->trashed() || ! $invoice->status->canTransitionTo(InvoiceStatus::Paid)) {
+                throw new InvalidPaymentException('Payments can only be recorded for sent or overdue invoices.');
+            }
+
+            $amountDue = $invoice->amountDue();
+            if (! Money::isPositive($data->amount) || Money::compare($data->amount, $amountDue) > 0) {
+                throw new InvalidPaymentException('Payment must be positive and cannot exceed the invoice balance.');
+            }
+
             $orgId = $invoice->organization_id;
 
             $bankAccount = $this->ledgerQuery->resolveAccount($orgId, $bankAccountCode);
             $accountsReceivable = $this->ledgerQuery->resolveAccount($orgId, AccountCode::ACCOUNTS_RECEIVABLE);
 
-            $paymentRef = $data->reference ?? $this->freeReference($invoice, 'PAY-');
+            $invoice->loadMissing('organization');
+            $ledgerCurrency = strtoupper((string) ($invoice->organization->currency ?: 'CHF'));
+            $documentCurrency = strtoupper((string) ($invoice->currency ?: $ledgerCurrency));
+            $receivableAmount = $data->amount;
+            $ledgerAmount = $data->amount;
+            $fxNote = '';
 
+            if ($documentCurrency !== $ledgerCurrency) {
+                $invoice->load('journalEntry.lines', 'payments.journalEntry.lines');
+                if ($invoice->journalEntry === null) {
+                    throw new InvalidPaymentException('Cannot settle a foreign invoice without its original ledger entry.');
+                }
+
+                $remainingReceivable = '0.00';
+                $hasReceivable = false;
+                foreach ($invoice->journalEntry->lines as $line) {
+                    if ((string) $line->account_id === (string) $accountsReceivable->id) {
+                        $hasReceivable = true;
+                        $remainingReceivable = Money::add($remainingReceivable, Money::subtract($line->debit, $line->credit));
+                    }
+                }
+                if (! $hasReceivable) {
+                    throw new InvalidPaymentException('Cannot settle a foreign invoice without its original receivable posting.');
+                }
+                foreach ($invoice->payments as $payment) {
+                    if ($payment->journalEntry === null) {
+                        throw new InvalidPaymentException('Cannot settle a foreign invoice with a payment missing its ledger entry.');
+                    }
+                    foreach ($payment->journalEntry->lines as $line) {
+                        if ((string) $line->account_id === (string) $accountsReceivable->id) {
+                            $remainingReceivable = Money::subtract($remainingReceivable, Money::subtract($line->credit, $line->debit));
+                        }
+                    }
+                }
+                $receivableAmount = Money::compare($data->amount, $amountDue) === 0
+                    ? $remainingReceivable
+                    : Money::divideRounded(Money::multiply($remainingReceivable, $data->amount), $amountDue);
+
+                try {
+                    $converted = $this->currencies->convert($orgId, $documentCurrency, $ledgerCurrency, $data->amount, $data->paymentDate);
+                } catch (\DomainException $exception) {
+                    throw new InvalidPaymentException($exception->getMessage(), previous: $exception);
+                }
+                $ledgerAmount = $converted['amount'];
+                $fxNote = sprintf(' [%s %s @ %s]', $data->amount, $documentCurrency, $converted['rate']);
+            }
+
+            $lines = [
+                new JournalLineData(accountId: (string) $bankAccount->id, debit: $ledgerAmount, credit: '0', description: 'Bank deposit'),
+                new JournalLineData(accountId: (string) $accountsReceivable->id, debit: '0', credit: $receivableAmount, description: 'Clear receivable'),
+            ];
+            $difference = Money::subtract($ledgerAmount, $receivableAmount);
+            if (! Money::isZero($difference)) {
+                try {
+                    $financialExpenses = $this->ledgerQuery->resolveAccount($orgId, '6900');
+                } catch (ModelNotFoundException $exception) {
+                    throw new InvalidPaymentException('Add financial expenses account 6900 before recording a payment with an exchange difference.', previous: $exception);
+                }
+                $lines[] = new JournalLineData(
+                    accountId: (string) $financialExpenses->id,
+                    debit: Money::isNegative($difference) ? Money::absoluteAmount($difference) : '0',
+                    credit: Money::isPositive($difference) ? $difference : '0',
+                    description: 'Realized exchange difference',
+                );
+            }
+
+            $paymentRef = $data->reference ?? $this->freeReference($invoice, 'PAY-');
             $journalEntry = $this->ledgerService->postEntry($orgId, new JournalEntryData(
                 date: $data->paymentDate,
                 reference: $paymentRef,
-                description: "Payment received for {$invoice->number}",
-                lines: [
-                    new JournalLineData(accountId: (string) $bankAccount->id, debit: $data->amount, credit: '0', description: 'Bank deposit'),
-                    new JournalLineData(accountId: (string) $accountsReceivable->id, debit: '0', credit: $data->amount, description: 'Clear receivable'),
-                ],
+                description: "Payment received for {$invoice->number}{$fxNote}",
+                lines: $lines,
             ));
 
             $payment = InvoicePayment::create([
@@ -274,6 +376,8 @@ class InvoiceAccountingService
             if ($invoice->fresh()->isFullyPaid()) {
                 $invoice->update(['status' => InvoiceStatus::Paid]);
             }
+
+            $this->webhooks->dispatchInvoice($invoice, WebhookEvent::InvoicePaymentRecorded, $payment);
 
             return $payment->load('journalEntry');
         });

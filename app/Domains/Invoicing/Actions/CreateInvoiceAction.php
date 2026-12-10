@@ -2,6 +2,8 @@
 
 namespace App\Domains\Invoicing\Actions;
 
+use App\Domains\Api\Enums\WebhookEvent;
+use App\Domains\Api\Services\WebhookService;
 use App\Domains\Contacts\Models\Contact;
 use App\Domains\Invoicing\DTOs\CreateInvoiceData;
 use App\Domains\Invoicing\Enums\InvoiceStatus;
@@ -25,19 +27,20 @@ class CreateInvoiceAction
     private const MAX_NUMBER_RETRIES = 5;
 
     public function __construct(
+        private WebhookService $webhooks,
         private SyncInvoiceLinesAction $syncInvoiceLines,
         private InvoiceNumberGenerator $numberGenerator,
         private InstallmentPlanService $installmentPlans,
     ) {}
 
-    public function execute(CreateInvoiceData $data): Invoice
+    public function execute(CreateInvoiceData $data, ?string $justificatifPath = null): Invoice
     {
         $number = $data->number;
         $attempts = 0;
 
         while (true) {
             try {
-                return $this->createWithNumber($data, $number);
+                return $this->createWithNumber($data, $number, $justificatifPath);
             } catch (UniqueConstraintViolationException $e) {
                 if (! $this->isInvoiceNumberCollision($e)) {
                     throw $e;
@@ -54,9 +57,9 @@ class CreateInvoiceAction
         }
     }
 
-    private function createWithNumber(CreateInvoiceData $data, string $number): Invoice
+    private function createWithNumber(CreateInvoiceData $data, string $number, ?string $justificatifPath): Invoice
     {
-        return DB::transaction(function () use ($data, $number) {
+        return DB::transaction(function () use ($data, $number, $justificatifPath) {
             $customer = $data->customerId === null
                 ? null
                 : Contact::withoutGlobalScope('organization')
@@ -69,7 +72,9 @@ class CreateInvoiceAction
             $customerSnapshot = $customer?->toInvoiceSnapshot($person);
 
             $invoice = Invoice::create([
+                ...($data->externalSource !== null ? ['external_source' => $data->externalSource, 'external_id' => $data->externalId] : []),
                 'organization_id' => $data->organizationId,
+                'justificatif_path' => $justificatifPath,
                 'customer_id' => $data->customerId,
                 'customer_snapshot' => $customerSnapshot,
                 'contact_person_id' => $person?->id,
@@ -87,6 +92,7 @@ class CreateInvoiceAction
                 'currency' => $data->currency,
                 'notes' => $data->notes,
                 'payment_terms' => $data->paymentTerms,
+                ...$data->commercialReferences,
             ]);
 
             $this->syncInvoiceLines->create($invoice, $data->lines, $data->taxTreatment->appliesSwissVat());
@@ -96,6 +102,8 @@ class CreateInvoiceAction
             if ($data->installments !== null && $data->installments !== []) {
                 $this->installmentPlans->sync($invoice, $data->installments);
             }
+
+            $this->webhooks->dispatchInvoice($invoice, WebhookEvent::InvoiceCreated);
 
             return $invoice->load('lines');
         });

@@ -293,10 +293,16 @@ class LegalArchiveFiscalYearBoundaryTest extends TestCase
             // queries instead.
             $this->withCommittedCleanup(function () use ($orgId, $fiscalYearId): void {
                 DB::table('legal_archives')->where('organization_id', $orgId)->delete();
+                // The database guards keep archived entries; this cleanup
+                // removes test fixtures, so it steps around them.
+                DB::statement('ALTER TABLE transaction_lines DISABLE TRIGGER posted_line_guard');
+                DB::statement('ALTER TABLE journal_entries DISABLE TRIGGER posted_entry_guard');
                 DB::table('transaction_lines')
                     ->whereIn('journal_entry_id', JournalEntry::where('organization_id', $orgId)->pluck('id'))
                     ->delete();
                 DB::table('journal_entries')->where('organization_id', $orgId)->delete();
+                DB::statement('ALTER TABLE transaction_lines ENABLE TRIGGER posted_line_guard');
+                DB::statement('ALTER TABLE journal_entries ENABLE TRIGGER posted_entry_guard');
                 DB::table('accounts')->where('organization_id', $orgId)->delete();
                 DB::table('fiscal_years')->where('id', $fiscalYearId)->delete();
                 $this->organization->forceDelete();

@@ -5,6 +5,77 @@ GitLab CE mirror, and the private Enterprise Edition (EE) plugin. It prepares
 release commits and commands locally; it does not push or create tags by
 itself.
 
+## v3.12.0 accounting archive packages
+
+Qualify the upgrade from the signed v3.11.0 manifest with populated databases and original files on CE and the exact supported EE package. Record database and file comparisons before and after the upgrade and after an independent recovery. Check capture, deduplication, missing-source incidents, retry, export and access with real HTTP sessions. Use the signed acceptance receipt and the original source and image digests for publication.
+
+## v3.11.0 managed installer
+
+Use the same retained source archive and image digests for platform qualification, the private EE check and the signed release. Compare the public key from the documentation with the copy pinned by the installer. Confirm the release notes name the supported Sail versions and link to the procedure for source archives. The signed release and backup procedure are described in the [managed installation guide](docs/ce-managed-installation.md).
+
+## v3.10.0 integration API
+
+Apply the new nullable contact and invoice fields with the normal Laravel migrations. Existing invoices and stored archive documents retain their original data. Review the draft-invoice and soft-delete rules before switching an integration to the upsert routes. Customers migrating an existing integration can continue using the original create and update endpoints.
+
+Run the integration journey on the release commit with the upgraded dependencies. It creates a contact, reads catalogue and VAT defaults, creates and updates a draft, downloads a Swiss QR invoice and verifies all four signed invoice events. Record the exact CE and EE revisions, full test results, production build, package-boundary checks, dependency audits and code/secret scan results with the published artifacts.
+
+## v3.9.0 MCP and Accounting Release
+
+This release includes the changes committed on public `main` after `v3.8.28`,
+the year-end balance correction in [issue #99](https://github.com/Scanix/Gaeld/issues/99),
+the Redis test defaults, and the Laravel `13.40.0` advisory fix. Its release scope
+covers the shared read-only MCP server, export access after subscription expiry,
+locked dependency security updates, accounting balance/carry-forward corrections,
+cache handling, and the associated regression coverage.
+
+MCP serves invoice, expense, profit-and-loss, balance-sheet, and aging queries
+through scoped personal bearer tokens. It is disabled by default and requires
+both MCP and API installation flags. Self-hosted CE can enable it independently;
+hosted access requires the MCP/API entitlements supplied by Team, an unexpired
+Team trial, or an eligible legacy Business subscription. Every request checks
+current organization membership, permissions, and token scopes. Deploy the EE
+plan migration before enabling hosted access and record the exact validated
+CE/EE pairing.
+
+The accounting correction keeps CHF 2,568 income less CHF 2,500 expenses at
+CHF 68 after closing, and carries balances forward once across successive
+closings. This release introduces no CE schema migration or automatic rewrite
+of posted entries. Later opening entries that already contain inflated amounts
+require separate review; their stored amounts are not repaired automatically.
+
+The full suite includes eleven new accounting and banking regressions, including
+the banking list/detail balance, draft exclusion, and linked-account signs.
+Record the final clean-suite, static-analysis, formatting, build, dependency,
+contract, archive, and isolated staging results in the published release record.
+Verify public CI on the exact merge commit before creating the release tag.
+
+## v3.8.28 Coordinated Candidate
+
+This candidate integrates open CE PRs #63–68, #71, and #72, the missing bank
+description reconciliation fix, and staging QA corrections. Impact Accounting
+remains excluded. The immutable hosted pair is CE `v3.8.28` with the unchanged
+private EE `v2.9.31`.
+
+Foreign invoice settlement preserves the original posted receivable, allocates
+partial payments proportionally, clears the final rounding remainder, and
+records payment-date exchange differences against account `6900`. Missing
+rates or required accounts fail explicitly. Existing historical postings are
+not rewritten. Automatic bank matching requires document, bank, and ledger
+currencies to agree; foreign settlements must be recorded separately.
+
+The release archive excludes development tests and hostile-upload fixtures;
+Git checkouts retain them. Targeted Symfony HTTP Foundation and YAML security
+updates accompany the dependency PRs. No new schema migration is introduced.
+
+Local CE validation passed 1,599 tests with 6,078 assertions and 13 conditional
+skips. The clean CE build and 30 standalone/boundary/API acceptance tests passed,
+as did Pint, PHPStan, dependency audits, the API contract parse, and source and
+compiled-asset boundary audits.
+
+The initial staging connectivity outage was resolved. Record staging acceptance,
+EE compatibility, exact immutable commits, backups, and production activation in
+the published release record before declaring the coordinated rollout complete.
+
 ## v3.8.27 Coordinated Candidate
 
 This patch preserves each invoice's stored customer details and adds an

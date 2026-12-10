@@ -459,7 +459,7 @@ class SteeringService
         // invoices coming in on their due day.
         $expectedNext = $withNextYear ? $this->expected->forYear($organizationId, $year + 1) : null;
         $openInvoices = $withNextYear ? $this->openInvoices($organizationId, $byId) : [];
-        $outlook = $expected !== null && $expectedNext !== null && $year === (int) now()->year
+        $outlook = $expectedNext !== null && $year === (int) now()->year
             ? $this->expected->outlook($organizationId, [$year => $open, $year + 1 => $openNext], [$year => $expected, $year + 1 => $expectedNext], $openInvoices)
             : null;
         $totals = $this->totals($rows);

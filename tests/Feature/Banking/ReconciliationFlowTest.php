@@ -27,6 +27,7 @@ use App\Domains\Organizations\Models\Organization;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Mockery\MockInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 use Tests\Traits\WithAuthenticatedOrganization;
 
@@ -116,6 +117,17 @@ class ReconciliationFlowTest extends TestCase
             $this->assertFalse($tx->is_reconciled);
             $this->assertEquals($this->bankAccount->id, $tx->bank_account_id);
         }
+    }
+
+    public function test_import_detects_a_utf16_bank_statement_before_persisting_it(): void
+    {
+        $fixture = file_get_contents(__DIR__.'/../../fixtures/camt053_sample.xml');
+        $xml = mb_convert_encoding(str_replace('encoding="UTF-8"', 'encoding="UTF-16"', $fixture), 'UTF-16LE', 'UTF-8');
+        $import = app(BankImportService::class)->importCamtFile($this->bankAccount, "\xff\xfe".$xml, 'statement.xml');
+
+        $this->assertSame(CamtFormat::Camt053, $import->format);
+        $this->assertSame('STMT-2026-001', $import->statement_id);
+        $this->assertCount(3, $import->transactions);
     }
 
     public function test_import_camt054_creates_transactions(): void
@@ -267,8 +279,22 @@ class ReconciliationFlowTest extends TestCase
             ->assertSessionHasErrors('invoice_id');
     }
 
-    public function test_reconcile_transaction_with_expense(): void
+    public static function expenseTransactionDescriptions(): array
     {
+        return [
+            'description present' => ['GitHub Pro subscription', 'EXP-GITHUB', 'GitHub Pro subscription'],
+            'missing description' => [null, 'EXP-GITHUB', 'EXP-GITHUB'],
+            'missing description and reference' => [null, null, null],
+            'empty description' => ['', 'EXP-GITHUB', ''],
+        ];
+    }
+
+    #[DataProvider('expenseTransactionDescriptions')]
+    public function test_reconcile_transaction_with_expense(
+        ?string $description,
+        ?string $reference,
+        ?string $expectedDescription,
+    ): void {
         $reconciliationService = app(ReconciliationService::class);
         $suggestionService = app(SuggestionService::class);
 
@@ -287,10 +313,10 @@ class ReconciliationFlowTest extends TestCase
         $transaction = BankTransaction::create([
             'bank_account_id' => $this->bankAccount->id,
             'date' => '2026-03-12',
-            'description' => 'GitHub Pro subscription',
+            'description' => $description,
             'amount' => 200.00,
             'type' => BankTransactionType::Debit,
-            'reference' => 'EXP-GITHUB',
+            'reference' => $reference,
         ]);
 
         $result = $reconciliationService->reconcileWithExpense($transaction, $expense, '6530');
@@ -299,6 +325,11 @@ class ReconciliationFlowTest extends TestCase
         $this->assertNotNull($result->journal_entry_id);
         $this->assertEquals($expense->id, $result->matched_expense_id);
         $this->assertTrue($result->journalEntry->isBalanced());
+        $transactionDescription = $expectedDescription ?? (string) $transaction->id;
+        $this->assertSame(
+            "Reconciliation: {$transactionDescription} ↔ Expense GitHub Pro",
+            $result->journalEntry->description,
+        );
 
         // Bank balance should decrease
         $this->assertEquals('9800.00', $result->bankAccount->balance);
@@ -331,6 +362,80 @@ class ReconciliationFlowTest extends TestCase
             ->assertSessionHasErrors('expense_account_code');
     }
 
+    public static function foreignReconciliationCurrencies(): array
+    {
+        return [
+            'foreign document' => ['EUR', 'CHF'],
+            'foreign bank account' => ['CHF', 'EUR'],
+            'foreign document and bank' => ['EUR', 'EUR'],
+        ];
+    }
+
+    #[DataProvider('foreignReconciliationCurrencies')]
+    public function test_foreign_currency_expense_reconciliation_leaves_balances_unchanged(
+        string $documentCurrency,
+        string $bankCurrency,
+    ): void {
+        $this->bankAccount->update(['currency' => $bankCurrency]);
+        $expense = Expense::factory()->create([
+            'organization_id' => $this->organization->id,
+            'currency' => $documentCurrency,
+            'amount' => '100.00',
+            'vat_amount' => '0',
+        ]);
+        $transaction = BankTransaction::create([
+            'date' => '2026-03-15',
+            'bank_account_id' => $this->bankAccount->id,
+            'amount' => '-95.00',
+            'type' => BankTransactionType::Debit,
+            'is_reconciled' => false,
+        ]);
+
+        try {
+            app(ReconciliationService::class)->reconcileWithExpense($transaction, $expense, '6530');
+            $this->fail('Foreign currency reconciliation must require explicit settlement.');
+        } catch (ReconciliationFailedException $exception) {
+            $this->assertStringContainsString('same currency', $exception->getMessage());
+        }
+
+        $this->assertFalse($transaction->fresh()->is_reconciled);
+        $this->assertNull($transaction->fresh()->journal_entry_id);
+        $this->assertSame('10000.00', $this->bankAccount->fresh()->balance);
+    }
+
+    #[DataProvider('foreignReconciliationCurrencies')]
+    public function test_foreign_currency_invoice_reconciliation_leaves_balances_unchanged(
+        string $documentCurrency,
+        string $bankCurrency,
+    ): void {
+        $this->bankAccount->update(['currency' => $bankCurrency]);
+        $invoice = Invoice::factory()->create([
+            'organization_id' => $this->organization->id,
+            'currency' => $documentCurrency,
+            'total' => '100.00',
+            'status' => InvoiceStatus::Sent,
+        ]);
+        $transaction = BankTransaction::create([
+            'date' => '2026-03-15',
+            'bank_account_id' => $this->bankAccount->id,
+            'amount' => '95.00',
+            'type' => BankTransactionType::Credit,
+            'is_reconciled' => false,
+        ]);
+
+        try {
+            app(ReconciliationService::class)->reconcileWithInvoice($transaction, $invoice);
+            $this->fail('Foreign currency reconciliation must require explicit settlement.');
+        } catch (ReconciliationFailedException $exception) {
+            $this->assertStringContainsString('same currency', $exception->getMessage());
+        }
+
+        $this->assertFalse($transaction->fresh()->is_reconciled);
+        $this->assertNull($transaction->fresh()->journal_entry_id);
+        $this->assertSame(0, $invoice->payments()->count());
+        $this->assertSame('10000.00', $this->bankAccount->fresh()->balance);
+    }
+
     public function test_manual_reconciliation_rejects_an_unknown_account_code(): void
     {
         $transaction = BankTransaction::create([
@@ -355,7 +460,7 @@ class ReconciliationFlowTest extends TestCase
             'date' => '2026-03-31',
             'reference' => 'VAT-SETTLEMENT-2026-Q1',
             'description' => 'VAT settlement',
-            'is_posted' => true,
+            'is_posted' => false,
             'type' => 'vat_settlement',
         ]);
         TransactionLine::create([
@@ -380,6 +485,7 @@ class ReconciliationFlowTest extends TestCase
             'reference' => 'VAT-PAYMENT-001',
         ]);
 
+        $journalEntry->update(['is_posted' => true]);
         $result = app(ReconciliationService::class)->reconcileWithVatSettlement($transaction, $journalEntry);
 
         $this->assertTrue($result->is_reconciled);
@@ -398,7 +504,7 @@ class ReconciliationFlowTest extends TestCase
             'date' => '2026-03-31',
             'reference' => 'VAT-SETTLEMENT-2026-Q1',
             'description' => 'VAT settlement',
-            'is_posted' => true,
+            'is_posted' => false,
             'type' => 'vat_settlement',
         ]);
         TransactionLine::create([
@@ -423,6 +529,7 @@ class ReconciliationFlowTest extends TestCase
             'reference' => 'VAT-PAYMENT-002',
         ]);
 
+        $journalEntry->update(['is_posted' => true]);
         $this->expectException(ReconciliationFailedException::class);
         app(ReconciliationService::class)->reconcileWithVatSettlement($transaction, $journalEntry);
     }

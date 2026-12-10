@@ -13,6 +13,7 @@ use App\Domains\Api\Controllers\InvoiceCatalogItemApiController;
 use App\Domains\Api\Controllers\InvoiceDocumentApiController;
 use App\Domains\Api\Controllers\InvoicePdfApiController;
 use App\Domains\Api\Controllers\InvoicePdfPreviewApiController;
+use App\Domains\Api\Controllers\InvoiceReferenceDataApiController;
 use App\Domains\Api\Controllers\JournalEntryApiController;
 use App\Domains\Api\Controllers\JournalEntryRevisionApiController;
 use App\Domains\Api\Controllers\OrgTokenController;
@@ -38,6 +39,7 @@ use App\Http\Middleware\Api\HandleApiIdempotency;
 use App\Http\Middleware\EnsureProjectsModule;
 use App\Http\Middleware\LogOrgTokenActivity;
 use Illuminate\Support\Facades\Route;
+use Laravel\Sanctum\Http\Middleware\CheckAbilities;
 
 /*
 |--------------------------------------------------------------------------
@@ -59,12 +61,12 @@ Route::prefix('v1')->group(function () {
     Route::get('/', ApiInfoController::class)->name('api.info');
 });
 
-Route::middleware(['auth:sanctum', 'api-org', HandleApiIdempotency::class, LogOrgTokenActivity::class, 'feature:api_access', 'throttle:api'])->prefix('v1')->group(function () {
+Route::middleware(['auth:sanctum', 'api-org', 'feature:api_access', 'throttle:api', LogOrgTokenActivity::class, HandleApiIdempotency::class])->prefix('v1')->group(function () {
 
     // Personal token management (user's own tokens)
     Route::get('/tokens', [ApiTokenController::class, 'index'])->name('api.tokens.index');
-    Route::post('/tokens', [ApiTokenController::class, 'store'])->name('api.tokens.store');
-    Route::delete('/tokens/{token}', [ApiTokenController::class, 'destroy'])->name('api.tokens.destroy');
+    Route::post('/tokens', [ApiTokenController::class, 'store'])->middleware(CheckAbilities::class.':*')->name('api.tokens.store');
+    Route::delete('/tokens/{token}', [ApiTokenController::class, 'destroy'])->middleware(CheckAbilities::class.':*')->name('api.tokens.destroy');
 
     // Organization token management (admin-managed, org-level tokens)
     Route::get('/org-tokens', [OrgTokenController::class, 'index'])->name('api.org-tokens.index');
@@ -72,10 +74,14 @@ Route::middleware(['auth:sanctum', 'api-org', HandleApiIdempotency::class, LogOr
     Route::delete('/org-tokens/{token}', [OrgTokenController::class, 'destroy'])->name('api.org-tokens.destroy');
 
     // Reference data
+    Route::get('/vat-rates/{vatRate}', [InvoiceReferenceDataApiController::class, 'vatRate'])->whereUuid('vatRate')->name('api.vat-rates.show');
+    Route::get('/invoice-catalog-items', [InvoiceReferenceDataApiController::class, 'catalogItems'])->name('api.invoice-catalog-items.index');
+    Route::get('/invoice-catalog-items/{catalogItem}', [InvoiceReferenceDataApiController::class, 'catalogItem'])->whereUuid('catalogItem')->name('api.invoice-catalog-items.show');
     Route::get('/meta/abilities', [ApiTokenController::class, 'abilities'])->name('api.meta.abilities');
     Route::get('/meta/webhook-events', [ApiTokenController::class, 'webhookEvents'])->name('api.meta.webhook-events');
 
     // Invoices
+    Route::post('/invoices/upsert', [InvoiceApiController::class, 'upsert'])->name('api.invoices.upsert');
     Route::apiResource('invoices', InvoiceApiController::class)->names([
         'index' => 'api.invoices.index',
         'show' => 'api.invoices.show',
@@ -132,7 +138,6 @@ Route::middleware(['auth:sanctum', 'api-org', HandleApiIdempotency::class, LogOr
         ]);
     Route::post('/recurring-invoices/{recurringInvoice}/pause', [RecurringInvoiceApiController::class, 'pause'])->name('api.recurring-invoices.pause');
     Route::post('/recurring-invoices/{recurringInvoice}/resume', [RecurringInvoiceApiController::class, 'resume'])->name('api.recurring-invoices.resume');
-    Route::get('/invoice-catalog-items', [InvoiceCatalogItemApiController::class, 'index'])->name('api.invoice-catalog-items.index');
     Route::post('/invoice-catalog-items', [InvoiceCatalogItemApiController::class, 'store'])->name('api.invoice-catalog-items.store');
     Route::delete('/invoice-catalog-items/{catalogItem}', [InvoiceCatalogItemApiController::class, 'destroy'])->name('api.invoice-catalog-items.destroy');
 
@@ -153,6 +158,8 @@ Route::middleware(['auth:sanctum', 'api-org', HandleApiIdempotency::class, LogOr
     // Contacts
     Route::get('/contacts/trashed', [ContactApiController::class, 'trashed'])->name('api.contacts.trashed');
     Route::post('/contacts/{contact}/restore', [ContactApiController::class, 'restore'])->name('api.contacts.restore');
+    Route::post('/contacts/upsert', [ContactApiController::class, 'upsert'])->name('api.contacts.upsert');
+    Route::post('/customers/upsert', [ContactApiController::class, 'upsert'])->name('api.customers.upsert');
     Route::apiResource('contacts', ContactApiController::class)->names([
         'index' => 'api.contacts.index',
         'show' => 'api.contacts.show',

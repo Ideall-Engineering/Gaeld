@@ -25,6 +25,7 @@ class VatRateApiController extends Controller
      * invoices, quotes or the accounting may read them.
      *
      * @queryParam active_only boolean Only return active rates. Example: true
+     * @queryParam per_page integer Page size, between 1 and 100. Without it all rates are returned. Example: 20
      *
      * @response 200 scenario="Success" {"data":[{"id":"9c8f...","code":"NORMAL","name":"Standard Rate","rate":"8.10","is_default":true,"is_active":true},{"id":"9c90...","code":"EXEMPT","name":"Exempt","rate":"0.00","is_default":false,"is_active":true}]}
      */
@@ -36,12 +37,15 @@ class VatRateApiController extends Controller
             403,
         );
 
-        return VatRateResource::collection(
-            VatRate::query()
-                ->when($request->boolean('active_only'), fn ($q) => $q->where('is_active', true))
-                ->orderByDesc('is_default')
-                ->orderBy('code')
-                ->get()
-        );
+        $query = VatRate::query()
+            ->when($request->boolean('active_only'), fn ($q) => $q->where('is_active', true))
+            ->orderByDesc('is_default')
+            ->orderBy('code')
+            ->orderBy('uuid');
+
+        // Paged when asked for, as upstream's reference data endpoint does.
+        return VatRateResource::collection($request->filled('per_page')
+            ? $query->paginate(max(1, min(100, $request->integer('per_page'))))
+            : $query->get());
     }
 }

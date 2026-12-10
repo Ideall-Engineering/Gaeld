@@ -18,6 +18,14 @@ class EnsureActiveSubscription
 {
     public function handle(Request $request, Closure $next): Response
     {
+        if ($request->routeIs('settings.export', 'settings.export.download', 'accounting.archives.*', 'accounting.conservation.*', 'organizations.switch')) {
+            return $next($request);
+        }
+
+        if ($request->isMethod('GET') && $request->routeIs('settings')) {
+            return $next($request);
+        }
+
         if (! FeatureFlag::isSaas()) {
             return $next($request);
         }

@@ -1,5 +1,5 @@
 <script setup>
-import { useForm, router } from '@inertiajs/vue3'
+import { useForm, router, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Components/AppLayout.vue'
 import Card from '@/Components/UI/Card.vue'
 import CardHeader from '@/Components/UI/CardHeader.vue'
@@ -50,7 +50,16 @@ const props = defineProps({
 })
 
 const { t } = useTranslations()
+const page = usePage()
 const { formatCurrency, formatDate } = useFormatters()
+const invoiceCurrency = computed(() => props.invoice?.currency || 'CHF')
+const ledgerCurrency = computed(() => page.props.auth?.currentOrganization?.currency || 'CHF')
+function invoiceMoney(amount) {
+  return formatCurrency(amount, invoiceCurrency.value)
+}
+function ledgerMoney(amount) {
+  return formatCurrency(amount, ledgerCurrency.value)
+}
 
 const showPaymentModal = ref(false)
 const paymentToEdit = ref(null)
@@ -159,7 +168,7 @@ function recordPayment() {
   const amount = parseFloat(paymentForm.amount)
 
   if (!Number.isFinite(amount) || amount <= 0 || amount > amountDue.value) {
-    paymentForm.setError('amount', `${t('amount_due')}: ${formatCurrency(amountDue.value)}`)
+    paymentForm.setError('amount', `${t('amount_due')}: ${invoiceMoney(amountDue.value)}`)
     return
   }
 
@@ -282,22 +291,22 @@ function executePurge() {
 const lineColumns = computed(() => [
   { key: 'description', label: t('description') },
   { key: 'quantity', label: t('qty'), class: 'text-right', format: (v, row) => row.type === 'discount' && row.discount_type === 'percentage' ? '—' : v },
-  { key: 'unit_price', label: t('unit_price'), class: 'text-right', format: (v, row) => row.type === 'discount' && row.discount_type === 'percentage' ? `${v}%` : formatCurrency(v) },
+  { key: 'unit_price', label: t('unit_price'), class: 'text-right', format: (v, row) => row.type === 'discount' && row.discount_type === 'percentage' ? `${v}%` : invoiceMoney(v) },
   { key: 'vat_rate_id', label: t('vat'), class: 'text-right', format: (v, row) => {
     const vr = row.vat_rate ?? row.vatRate
     if (!vr) return '—'
-    const amount = row.vat_amount != null ? formatCurrency(row.vat_amount) : null
+    const amount = row.vat_amount != null ? invoiceMoney(row.vat_amount) : null
     return amount ? `${vr.rate}% (${amount})` : `${vr.rate}%`
   } },
   { key: 'total', label: t('total'), class: 'text-right', format: (v, row) => {
-    if (row.type === 'discount') return formatCurrency(-Math.abs(parseFloat(row.amount)))
-    return formatCurrency(row.amount)
+    if (row.type === 'discount') return invoiceMoney(-Math.abs(parseFloat(row.amount)))
+    return invoiceMoney(row.amount)
   }},
 ])
 
 const paymentColumns = computed(() => [
   { key: 'payment_date', label: t('date'), format: (v) => formatDate(v) },
-  { key: 'amount', label: t('amount'), class: 'text-right', format: (v) => formatCurrency(v) },
+  { key: 'amount', label: t('amount'), class: 'text-right', format: (v) => invoiceMoney(v) },
   { key: 'payment_method', label: t('payment_method'), format: (v) => v === 'write_off' ? t('payment_method_write_off') : paymentMethodOptions.find(o => o.value === v)?.label || v },
   { key: 'reference', label: t('reference') },
   { key: 'actions', label: '', class: 'text-right w-auto' },
@@ -503,30 +512,30 @@ const bankAccountOptions = computed(() =>
             <div class="w-full max-w-xs space-y-2 text-sm">
               <div v-if="parseFloat(invoice?.vat_amount) > 0" class="flex justify-between text-[hsl(var(--muted-foreground))]">
                 <span>{{ t('subtotal') }}</span>
-                <span class="tabular-nums">{{ formatCurrency(invoice?.subtotal) }}</span>
+                <span class="tabular-nums">{{ invoiceMoney(invoice?.subtotal) }}</span>
               </div>
               <div v-if="parseFloat(invoice?.vat_amount) > 0" class="flex justify-between text-[hsl(var(--muted-foreground))]">
                 <span>{{ t('vat_total') }}</span>
-                <span class="tabular-nums">{{ formatCurrency(invoice?.vat_amount) }}</span>
+                <span class="tabular-nums">{{ invoiceMoney(invoice?.vat_amount) }}</span>
               </div>
               <div class="flex justify-between border-t pt-1 font-semibold">
                 <span>{{ t('total') }}</span>
-                <span class="text-xl tabular-nums">{{ formatCurrency(invoice?.total) }}</span>
+                <span class="text-xl tabular-nums">{{ invoiceMoney(invoice?.total) }}</span>
               </div>
               <div v-if="invoice?.payments?.length" class="space-y-2 border-t pt-2">
                 <div class="flex justify-between text-[hsl(var(--muted-foreground))]">
                   <span>{{ t('amount_received') }}</span>
-                  <span class="tabular-nums">{{ formatCurrency(amountReceived) }}</span>
+                  <span class="tabular-nums">{{ invoiceMoney(amountReceived) }}</span>
                 </div>
                 <div v-if="amountWrittenOff > 0" class="flex justify-between text-[hsl(var(--muted-foreground))]">
                   <span>{{ t('amount_written_off') }}</span>
-                  <span class="tabular-nums">{{ formatCurrency(amountWrittenOff) }}</span>
+                  <span class="tabular-nums">{{ invoiceMoney(amountWrittenOff) }}</span>
                 </div>
                 <div class="h-2 overflow-hidden rounded-full bg-[hsl(var(--muted))]" aria-hidden="true">
                   <div class="h-full rounded-full bg-[hsl(var(--primary))] transition-all" :style="{ width: `${paymentProgress}%` }" />
                 </div>
                 <p class="text-right text-[hsl(var(--muted-foreground))]">
-                  {{ t('amount_due') }} {{ formatCurrency(amountDue) }}
+                  {{ t('amount_due') }} {{ invoiceMoney(amountDue) }}
                 </p>
               </div>
             </div>
@@ -556,9 +565,9 @@ const bankAccountOptions = computed(() =>
                 <tr v-for="rate in installmentStates" :key="rate.position" class="border-t border-[hsl(var(--border))]">
                   <td class="py-2 pr-3 tabular-nums">{{ rate.position }}/{{ installmentStates.length }}</td>
                   <td class="py-2 pr-3 tabular-nums">{{ formatDate(rate.due_date) }}</td>
-                  <td class="hidden sm:table-cell py-2 pr-3 text-right tabular-nums">{{ formatCurrency(rate.amount) }}</td>
-                  <td class="hidden sm:table-cell py-2 pr-3 text-right tabular-nums">{{ formatCurrency(rate.paid) }}</td>
-                  <td class="py-2 pr-3 text-right tabular-nums">{{ formatCurrency(rate.open) }}</td>
+                  <td class="hidden sm:table-cell py-2 pr-3 text-right tabular-nums">{{ invoiceMoney(rate.amount) }}</td>
+                  <td class="hidden sm:table-cell py-2 pr-3 text-right tabular-nums">{{ invoiceMoney(rate.paid) }}</td>
+                  <td class="py-2 pr-3 text-right tabular-nums">{{ invoiceMoney(rate.open) }}</td>
                   <td class="py-2 text-right">
                     <Badge v-if="parseFloat(rate.open) <= 0" variant="success">{{ t('installment_paid') }}</Badge>
                     <Badge v-else-if="rate.overdue" variant="destructive">{{ t('installment_overdue') }}</Badge>
@@ -577,7 +586,7 @@ const bankAccountOptions = computed(() =>
             <div>
               <CardTitle>{{ t('payment_history') }}</CardTitle>
               <CardDescription v-if="invoice?.payments?.length">{{ invoice.payments.length }} {{ t('payments_recorded') }}</CardDescription>
-              <CardDescription v-else>{{ t('amount_due') }} {{ formatCurrency(amountDue) }}</CardDescription>
+              <CardDescription v-else>{{ t('amount_due') }} {{ invoiceMoney(amountDue) }}</CardDescription>
             </div>
             <Button
               v-if="canRecordPayment && amountDue > 0"
@@ -642,8 +651,8 @@ const bankAccountOptions = computed(() =>
           <DataTable
             :columns="[
               { key: 'account', label: t('account'), format: (v) => v ? `${v.code} ${v.name}` : '—' },
-              { key: 'debit', label: t('debit'), class: 'text-right', format: (v) => v ? formatCurrency(v) : '' },
-              { key: 'credit', label: t('credit'), class: 'text-right', format: (v) => v ? formatCurrency(v) : '' },
+              { key: 'debit', label: t('debit'), class: 'text-right', format: (v) => v ? ledgerMoney(v) : '' },
+              { key: 'credit', label: t('credit'), class: 'text-right', format: (v) => v ? ledgerMoney(v) : '' },
             ]"
             :rows="invoice.journal_entry.lines ?? []"
           />
@@ -687,7 +696,7 @@ const bankAccountOptions = computed(() =>
               <a :href="`/invoices/${cn.id}`" class="text-sm text-[hsl(var(--primary))] hover:underline">
                 {{ cn.number }}
               </a>
-              <span class="ml-2 text-sm text-[hsl(var(--muted-foreground))]">{{ formatCurrency(cn.total) }}</span>
+              <span class="ml-2 text-sm text-[hsl(var(--muted-foreground))]">{{ invoiceMoney(cn.total) }}</span>
             </div>
           </div>
         </CardContent>
@@ -739,7 +748,7 @@ const bankAccountOptions = computed(() =>
           min="0.01"
           :max="amountDue"
           step="0.01"
-          :label="`${t('amount')} (${t('due')}: ${formatCurrency(amountDue)})`"
+          :label="`${t('amount')} (${t('due')}: ${invoiceMoney(amountDue)})`"
           :error="paymentForm.errors.amount"
           required
         />
@@ -804,7 +813,7 @@ const bankAccountOptions = computed(() =>
         <p class="text-sm text-[hsl(var(--muted-foreground))]">{{ t('write_off_hint') }}</p>
         <div class="flex justify-between text-sm">
           <span>{{ t('write_off_amount') }}</span>
-          <span class="font-semibold tabular-nums">{{ formatCurrency(amountDue) }}</span>
+          <span class="font-semibold tabular-nums">{{ invoiceMoney(amountDue) }}</span>
         </div>
         <FormInput
           id="write-off-date"
@@ -833,7 +842,7 @@ const bankAccountOptions = computed(() =>
     <ConfirmDialog
       :open="!!paymentToRemove"
       :title="t('remove_payment')"
-      :message="t('remove_payment_confirm', { amount: formatCurrency(paymentToRemove?.amount), date: formatDate(paymentToRemove?.payment_date) })"
+      :message="t('remove_payment_confirm', { amount: invoiceMoney(paymentToRemove?.amount), date: formatDate(paymentToRemove?.payment_date) })"
       :confirm-label="t('remove_payment')"
       :processing="removingPayment"
       @confirm="executeRemovePayment"
@@ -861,7 +870,7 @@ const bankAccountOptions = computed(() =>
         email: invoice?.customer?.email,
         organization: invoice?.organization?.name,
         number: invoice?.number,
-        amount: formatCurrency(amountDue),
+        amount: invoiceMoney(amountDue),
         dueDate: formatDate(invoice?.due_date),
         days: Math.max(0, Math.floor((Date.now() - new Date(invoice?.due_date).getTime()) / 86400000)),
       })"

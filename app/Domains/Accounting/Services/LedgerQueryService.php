@@ -32,6 +32,8 @@ class LedgerQueryService
      * Asset and expense accounts return debit-normal balances (debits − credits).
      * Liability, equity, and revenue accounts return credit-normal (credits − debits).
      * Only posted entries are included.
+     * Cumulative balances start at the latest full opening entry, which
+     * replaces the preceding ledger history. Explicit ranges return movements.
      *
      * Computed over the same query the account statement walks, so a statement
      * opened from a report that rests on this method adds up to the figure that
@@ -59,11 +61,16 @@ class LedgerQueryService
         $account = Account::findOrFail($accountId);
         // The basis belongs in the key: the same account over the same dates has
         // two different answers, and they must not overwrite one another.
-        $cacheKey = "account_balance:{$basis->value}:{$accountId}:{$fromDate}:{$toDate}";
+        $cacheKey = "account_balance:v2:{$basis->value}:{$accountId}:{$fromDate}:{$toDate}";
         $orgTag = "org:{$account->organization_id}:ledger";
 
-        return Cache::tags([$orgTag])->remember($cacheKey, now()->addHour(), function () use ($account, $fromDate, $toDate, $basis) {
-            $totals = $this->accountLines($account, $fromDate, $toDate, $basis)
+        $calculateBalance = function () use ($account, $fromDate, $toDate, $basis): string {
+            // A cumulative balance starts at the latest full opening that was
+            // posted by hand or imported (upstream). Openings Gäld carries
+            // forward itself are left out by accountLines() instead, since
+            // their history is still in the ledger.
+            $balanceFrom = $fromDate ?? $this->openingBalanceDate($account->organization_id, $toDate, withoutCarryForward: true);
+            $totals = $this->accountLines($account, $balanceFrom, $toDate, $basis)
                 ->selectRaw('COALESCE(SUM(transaction_lines.debit), 0) AS total_debit, COALESCE(SUM(transaction_lines.credit), 0) AS total_credit')
                 ->first();
 
@@ -73,7 +80,15 @@ class LedgerQueryService
             $credits = (string) $totals->total_credit;
 
             return $this->signedAmount($account->type, $debits, $credits);
-        });
+        };
+
+        // Inside a transaction the figure may rest on uncommitted postings,
+        // so it must not land in the shared cache (upstream v3.9.0).
+        if ($account->getConnection()->transactionLevel() > 0) {
+            return $calculateBalance();
+        }
+
+        return Cache::tags([$orgTag])->remember($cacheKey, now()->addHour(), $calculateBalance);
     }
 
     /**
@@ -633,7 +648,7 @@ class LedgerQueryService
      */
     public function trialBalance(string $organizationId, ?string $asOfDate = null): array
     {
-        $cacheKey = "trial_balance:{$organizationId}:{$asOfDate}";
+        $cacheKey = "trial_balance:v2:{$organizationId}:{$asOfDate}";
         $orgTag = "org:{$organizationId}:ledger";
 
         return Cache::tags([$orgTag])->remember($cacheKey, now()->addMinutes(30), function () use ($organizationId, $asOfDate) {
@@ -837,12 +852,17 @@ class LedgerQueryService
      */
     private function buildTrialBalanceQuery(string $organizationId, ?string $asOfDate): Builder
     {
+        $balanceFrom = $this->openingBalanceDate($organizationId, $asOfDate);
+
         return Account::where('accounts.organization_id', $organizationId)
             ->where('accounts.is_active', true)
-            ->leftJoin('transaction_lines', 'transaction_lines.account_id', '=', 'accounts.id')
-            ->leftJoin('journal_entries', function ($join) use ($asOfDate) {
+            ->join('transaction_lines', 'transaction_lines.account_id', '=', 'accounts.id')
+            ->join('journal_entries', function ($join) use ($balanceFrom, $asOfDate) {
                 $join->on('journal_entries.id', '=', 'transaction_lines.journal_entry_id')
                     ->where('journal_entries.is_posted', true);
+                if ($balanceFrom) {
+                    $join->where('journal_entries.date', '>=', $balanceFrom);
+                }
                 if ($asOfDate) {
                     $join->where('journal_entries.date', '<=', $asOfDate);
                 }
@@ -850,6 +870,25 @@ class LedgerQueryService
             ->groupBy('accounts.id', 'accounts.code', 'accounts.name', 'accounts.type')
             ->orderBy('accounts.code')
             ->selectRaw('accounts.id, accounts.code, accounts.name, accounts.type, COALESCE(SUM(transaction_lines.debit), 0) as total_debit, COALESCE(SUM(transaction_lines.credit), 0) as total_credit');
+    }
+
+    /**
+     * Full opening entries replace prior balances for the whole organization,
+     * including accounts omitted because their balance was zero.
+     * Restatement entries are deltas and must not replace the opening date.
+     */
+    private function openingBalanceDate(string $organizationId, ?string $asOfDate, bool $withoutCarryForward = false): ?string
+    {
+        $opening = JournalEntry::where('organization_id', $organizationId)
+            ->where('is_posted', true)
+            ->where('reference', 'like', 'OPENING-%')
+            ->when($withoutCarryForward, fn ($query) => $query->where(fn ($inner) => self::withoutCarryForward($inner)))
+            ->when($asOfDate, fn ($query, $date) => $query->where('date', '<=', $date))
+            ->orderByDesc('date')
+            ->get(['date', 'reference'])
+            ->first(fn (JournalEntry $entry): bool => preg_match('/^OPENING-\d{4}(?:-v\d+)?$/D', $entry->reference) === 1);
+
+        return $opening?->date->toDateString();
     }
 
     /**

@@ -62,7 +62,7 @@ class ProjectRequest extends FormRequest
         if ($kind === ProjectKind::Area->value) {
             $base = 'B-'.(Str::of($name)->ascii()->upper()->replaceMatches('/[^A-Z0-9]+/', '-')->trim('-')->limit(20, '')->value() ?: 'PROJEKT');
             $code = $base;
-            for ($n = 2; $taken->has($code); $n++) {
+            for ($n = 2; $taken->has(strtoupper($code)); $n++) {
                 $code = "{$base}-{$n}";
             }
 
@@ -78,7 +78,7 @@ class ProjectRequest extends FormRequest
         do {
             $next++;
             $code = $prefix.str_pad((string) $next, 2, '0', STR_PAD_LEFT);
-        } while ($taken->has($code));
+        } while ($taken->has(strtoupper($code)));
 
         return $code;
     }

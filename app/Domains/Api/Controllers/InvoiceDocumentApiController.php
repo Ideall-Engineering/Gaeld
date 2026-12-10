@@ -293,8 +293,10 @@ class InvoiceDocumentApiController extends Controller
         $this->authorize('update', $invoice);
 
         if ($invoice->justificatif_path) {
-            $this->documentStorage->delete($invoice->organization, $invoice->justificatif_path);
+            // Unlink first, so the original is preserved before the file goes.
+            $path = $invoice->justificatif_path;
             $invoice->update(['justificatif_path' => null]);
+            $this->documentStorage->delete($invoice->organization, $path);
         }
 
         return response()->json(null, 204);

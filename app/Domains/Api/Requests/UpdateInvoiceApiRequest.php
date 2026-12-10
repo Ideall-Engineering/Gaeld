@@ -3,6 +3,7 @@
 namespace App\Domains\Api\Requests;
 
 use App\Domains\Api\Requests\Concerns\NamesLineVatRates;
+use App\Domains\Api\Support\ExternalReference;
 use App\Domains\Contacts\Models\Contact;
 use App\Domains\Invoicing\Enums\InvoiceLineType;
 use App\Domains\Invoicing\Enums\InvoiceTaxTreatment;
@@ -32,6 +33,7 @@ class UpdateInvoiceApiRequest extends FormRequest
         $orgId = $org->isBound() ? $org->id() : 0;
 
         return [
+            ...ExternalReference::rules($this),
             'customer_id' => [
                 'sometimes',
                 'uuid',
@@ -69,6 +71,9 @@ class UpdateInvoiceApiRequest extends FormRequest
             ],
             'notes' => 'nullable|string',
             'payment_terms' => 'nullable|string',
+            'customer_reference' => ['nullable', 'string', 'max:120'],
+            'purchase_order_reference' => ['nullable', 'string', 'max:120'],
+            'delivery_reference' => ['nullable', 'string', 'max:120'],
             'lines' => 'sometimes|array|min:1',
             // Spec 011: discount and text lines as in the web form.
             'lines.*.type' => ['nullable', Rule::enum(InvoiceLineType::class)],

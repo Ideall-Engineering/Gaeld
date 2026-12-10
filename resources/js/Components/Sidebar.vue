@@ -179,8 +179,8 @@ const navigation = computed(() => {
       ...(features.value.fiduciary_export ? [
         { key: 'fiduciary_export', href: '/accounting/export' },
       ] : []),
-      ...(features.value.legal_archives && can('accounting.view') ? [
-        { key: 'legal_archives', href: '/accounting/archives' },
+      ...(can('accounting.view') ? [
+        { key: 'conservation_title', href: '/accounting/conservation' },
       ] : []),
       // Advanced (feature-gated)
       ...(features.value.analytical && accountingRoutes.value.costCenters ? [
@@ -189,7 +189,7 @@ const navigation = computed(() => {
       ...(features.value.consolidation && accountingRoutes.value.consolidation ? [
         { key: 'consolidation', href: '/accounting/consolidation' },
       ] : []),
-      ...(features.value.multi_currency && accountingRoutes.value.exchangeRates ? [
+      ...(accountingRoutes.value.exchangeRates ? [
         { key: 'exchange_rates', href: '/accounting/exchange-rates' },
       ] : []),
       ...(features.value.assets ? [

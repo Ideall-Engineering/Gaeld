@@ -3,6 +3,7 @@
 use App\Domains\Accounting\Controllers\AccountController;
 use App\Domains\Accounting\Controllers\AccountingController;
 use App\Domains\Accounting\Controllers\AccountStatementController;
+use App\Domains\Accounting\Controllers\ArchivePackageController;
 use App\Domains\Accounting\Controllers\BudgetController;
 use App\Domains\Accounting\Controllers\ConsolidationController;
 use App\Domains\Accounting\Controllers\CostCenterController;
@@ -68,13 +69,12 @@ Route::middleware('feature:analytical')->group(function () {
     Route::get('/accounting/analytical-report/export/{format}', [CostCenterController::class, 'exportAnalyticalReport'])->name('accounting.analytical-report.export');
 });
 
-// Multi-currency exchange rates (feature-gated)
-Route::middleware('feature:multi_currency')->group(function () {
-    Route::get('/accounting/exchange-rates', [ExchangeRateController::class, 'index'])->name('accounting.exchange-rates.index');
-    Route::post('/accounting/exchange-rates', [ExchangeRateController::class, 'store'])->name('accounting.exchange-rates.store');
-    Route::delete('/accounting/exchange-rates/{exchangeRate}', [ExchangeRateController::class, 'destroy'])->name('accounting.exchange-rates.destroy');
-    Route::post('/accounting/exchange-rates/fetch-ecb', [ExchangeRateController::class, 'fetchEcb'])->name('accounting.exchange-rates.fetch-ecb');
-});
+// Exchange rates are required to book a foreign-currency document into the
+// organization ledger, so they are not behind the multi-currency flag.
+Route::get('/accounting/exchange-rates', [ExchangeRateController::class, 'index'])->name('accounting.exchange-rates.index');
+Route::post('/accounting/exchange-rates', [ExchangeRateController::class, 'store'])->name('accounting.exchange-rates.store');
+Route::delete('/accounting/exchange-rates/{exchangeRate}', [ExchangeRateController::class, 'destroy'])->name('accounting.exchange-rates.destroy');
+Route::post('/accounting/exchange-rates/fetch-ecb', [ExchangeRateController::class, 'fetchEcb'])->name('accounting.exchange-rates.fetch-ecb');
 
 // Consolidation (feature-gated)
 Route::middleware('feature:consolidation')->group(function () {
@@ -92,6 +92,11 @@ Route::delete('/accounting/account-matching/{lettrageLot}', [LettrageController:
 
 // Legal Archiving (10-year retention, Swiss CO Art. 958f) — CE feature
 Route::get('/accounting/archives', [LegalArchiveController::class, 'index'])->name('accounting.archives.index');
+Route::get('/accounting/conservation', [ArchivePackageController::class, 'index'])->name('accounting.conservation.index');
+Route::post('/accounting/conservation', [ArchivePackageController::class, 'store'])->name('accounting.conservation.store');
+Route::post('/accounting/conservation/{package}/resume', [ArchivePackageController::class, 'resume'])->whereUuid('package')->name('accounting.conservation.resume');
+Route::post('/accounting/conservation/{package}/verify', [ArchivePackageController::class, 'verify'])->whereUuid('package')->name('accounting.conservation.verify');
+Route::get('/accounting/conservation/{package}/export', [ArchivePackageController::class, 'export'])->whereUuid('package')->name('accounting.conservation.export');
 Route::post('/accounting/archives/{archive}/verify', [LegalArchiveController::class, 'verify'])->name('accounting.archives.verify');
 Route::get('/accounting/archives/{archive}/download', [LegalArchiveController::class, 'download'])->name('accounting.archives.download');
 
