@@ -96,6 +96,11 @@
         "sort-packages": true,
         "allow-plugins": {
             "php-http/discovery": true
+        },
+        "audit": {
+            "ignore": {
+                "GHSA-m25c-38v7-94p8": "laravel/mcp is a dev dependency of laravel/boost and its MCP client is not used; no fixed version exists yet."
+            }
         }
     },
     "minimum-stability": "stable",
