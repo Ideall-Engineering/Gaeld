@@ -11,7 +11,6 @@ use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\Enums\ProjectKind;
 use App\Domains\Projects\Enums\ProjectStatus;
 use App\Domains\Projects\Models\BudgetGroup;
-use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Models\ProjectShare;
 use App\Domains\Projects\Models\SteeringItem;
 use App\Domains\Projects\Services\SetupStatusService;
