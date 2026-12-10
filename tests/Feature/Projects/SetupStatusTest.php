@@ -49,7 +49,7 @@ class SetupStatusTest extends TestCase
 
     public function test_an_empty_year_names_its_gaps(): void
     {
-        $status = $this->status();
+        $status = $this->yearStatus();
 
         $this->assertSame('gaps', $this->step($status, 'bank')['state']);
         $this->assertSame(1, $this->gap($status, 'bank', 'bank_none'));
@@ -97,7 +97,7 @@ class SetupStatusTest extends TestCase
         $jobs = app(SetupStatusService::class)->jobs($this->organization->id, 2026);
         $this->assertSame(['no_amount', 'no_date'], $jobs[$bare->id]);
 
-        $status = $this->status();
+        $status = $this->yearStatus();
         $this->assertSame(1, $this->gap($status, 'jobs', 'jobs_no_amount'));
         $this->assertSame(1, $this->gap($status, 'jobs', 'jobs_no_revenue'));
         $this->assertSame(0, $this->gap($status, 'jobs', 'jobs_no_people'));
@@ -106,10 +106,10 @@ class SetupStatusTest extends TestCase
     public function test_a_block_without_key_is_only_a_hint(): void
     {
         $block = BudgetGroup::create(['organization_id' => $this->organization->id, 'year' => 2026, 'name' => 'Rent', 'kind' => 'running', 'plan_amount' => '1000.00']);
-        $this->assertSame(1, $this->gap($this->status(), 'blocks', 'blocks_without_accounts'));
+        $this->assertSame(1, $this->gap($this->yearStatus(), 'blocks', 'blocks_without_accounts'));
 
         $block->accounts()->sync([$this->expense->id]);
-        $status = $this->status();
+        $status = $this->yearStatus();
 
         $this->assertSame('done', $this->step($status, 'blocks')['state']);
         $this->assertSame(1, $this->gap($status, 'blocks', 'blocks_without_key'));
@@ -124,7 +124,7 @@ class SetupStatusTest extends TestCase
             new JournalLineData(accountId: (string) $this->makeAccount('2800', 'Equity', AccountType::Equity)->id, debit: '0', credit: '5000.00'),
         ]));
 
-        $status = $this->status();
+        $status = $this->yearStatus();
         $this->assertSame('done', $this->step($status, 'drawings')['state']);
         $this->assertSame('done', $this->step($status, 'bank')['state']);
 
@@ -160,7 +160,7 @@ class SetupStatusTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private function status(): array
+    private function yearStatus(): array
     {
         return app(SetupStatusService::class)->forYear($this->organization->id, 2026);
     }
