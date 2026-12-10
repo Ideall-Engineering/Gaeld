@@ -215,6 +215,8 @@ const navigation = computed(() => {
         { key: 'project_journal', href: '/projects/journal' },
         // Spec 012: seen from accountants up, changed by owners.
         ...(can('projects.manage') ? [{ key: 'steering', href: '/projects/steering' }, { key: 'general_costs', href: '/projects/general-costs' }] : []),
+        // Projects v2: the same data as steps towards the steering, to compare.
+        ...(can('projects.manage') ? [{ key: 'projects_v2', href: '/projects/v2' }] : []),
         { key: 'acquisitions', href: '/projects/acquisitions' },
       ]},
     ] : []),
