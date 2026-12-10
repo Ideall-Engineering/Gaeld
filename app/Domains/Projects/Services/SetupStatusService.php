@@ -68,12 +68,12 @@ class SetupStatusService
      *
      * @return array{
      *     year: int,
-     *     steps: list<array{key: string, phase: string, number: string, required: bool, state: string, gaps: list<array{key: string, count: int, severity: string}>, count: int}>,
-     *     phases: list<array{key: string, number: int, state: string, gaps: int}>,
+     *     steps: array<int, array{key: string, phase: string, number: string, required: bool, state: string, gaps: array<int, array{key: string, count: int, severity: string}>, count: int}>,
+     *     phases: array<int, array{key: string, number: int, state: string, gaps: int}>,
      *     required: int,
      *     ready: int,
      *     percent: int,
-     *     figures: list<array{key: string, steps: list<string>, missing: list<string>, complete: bool}>,
+     *     figures: array<int, array{key: string, steps: array<int, string>, missing: array<int, string>, complete: bool}>,
      * }
      */
     public function forYear(string $organizationId, int $year, ?Carbon $today = null): array
@@ -148,7 +148,7 @@ class SetupStatusService
      * Active people with their salary; owners are those named in a job's
      * key, as the steering counts them.
      *
-     * @return list<array{id: string, name: string, owner: bool, gross_salary: string}>
+     * @return array<int, array{id: string, name: string, owner: bool, gross_salary: string}>
      */
     public function people(string $organizationId): array
     {
@@ -173,7 +173,7 @@ class SetupStatusService
      * Active bank accounts with their ledger account, today's balance and
      * the balance the year opened with.
      *
-     * @return list<array{id: int, name: string, linked: bool, balance_today: string|null, balance_opening: string|null}>
+     * @return array<int, array{id: int, name: string, linked: bool, balance_today: string|null, balance_opening: string|null}>
      */
     public function bankAccounts(string $organizationId, int $year, ?Carbon $today = null): array
     {
@@ -201,7 +201,7 @@ class SetupStatusService
     /**
      * Active recurring expenses.
      *
-     * @return list<array{id: int, uuid: string, label: string, account: string|null, amount: string, frequency: string, next_due_date: string}>
+     * @return array<int, array{id: int, uuid: string, label: string, account: string|null, amount: string, frequency: string, next_due_date: string}>
      */
     public function recurring(string $organizationId): array
     {
@@ -225,7 +225,7 @@ class SetupStatusService
     /**
      * The cost blocks of a year with their accounts and carry key.
      *
-     * @return list<array{id: int, name: string, plan_amount: string|null, accounts: list<string>, people: list<array{employee_id: string, name: string, carry_share: string}>}>
+     * @return array<int, array{id: int, name: string, plan_amount: string|null, accounts: array<int, string>, people: array<int, array{employee_id: string, name: string, carry_share: string}>}>
      */
     public function blocks(string $organizationId, int $year): array
     {
@@ -254,7 +254,7 @@ class SetupStatusService
     /**
      * The planned drawings of a year per owner, and the owners without any.
      *
-     * @return array{items: list<array{id: int, employee_id: string, name: string, label: string, amount: string}>, owners_without: list<array{id: string, name: string}>}
+     * @return array{items: array<int, array{id: int, employee_id: string, name: string, label: string, amount: string}>, owners_without: array<int, array{id: string, name: string}>}
      */
     public function drawings(string $organizationId, int $year): array
     {
@@ -284,7 +284,7 @@ class SetupStatusService
     /**
      * Single expected expenses of a year not yet done.
      *
-     * @return list<array{id: int, date: string, label: string, account_code: string|null, amount: string}>
+     * @return array<int, array{id: int, date: string, label: string, account_code: string|null, amount: string}>
      */
     public function plannedExpenses(string $organizationId, int $year): array
     {
@@ -308,7 +308,7 @@ class SetupStatusService
      * billed whose money is planned in the year or later or not dated.
      * Keyed by job id.
      *
-     * @return array<int, list<string>>
+     * @return array<int, array<int, string>>
      */
     public function jobs(string $organizationId, int $year): array
     {
@@ -350,7 +350,7 @@ class SetupStatusService
     /**
      * Acquisitions bought in the year, with who bears them.
      *
-     * @return list<array{id: int, item: string, purchased_on: string, gross_amount: string, people: int}>
+     * @return array<int, array{id: int, item: string, purchased_on: string, gross_amount: string, people: int}>
      */
     public function acquisitions(string $organizationId, int $year): array
     {
@@ -370,8 +370,8 @@ class SetupStatusService
     }
 
     /**
-     * @param  list<array{id: string, name: string, owner: bool, gross_salary: string}>  $people
-     * @return array{count: int, gaps: list<array{key: string, count: int, severity: string}>}
+     * @param  array<int, array{id: string, name: string, owner: bool, gross_salary: string}>  $people
+     * @return array{count: int, gaps: array<int, array{key: string, count: int, severity: string}>}
      */
     private function peopleGaps(array $people): array
     {
@@ -382,8 +382,8 @@ class SetupStatusService
     }
 
     /**
-     * @param  list<array{id: int, name: string, linked: bool, balance_today: string|null, balance_opening: string|null}>  $accounts
-     * @return array{count: int, gaps: list<array{key: string, count: int, severity: string}>}
+     * @param  array<int, array{id: int, name: string, linked: bool, balance_today: string|null, balance_opening: string|null}>  $accounts
+     * @return array{count: int, gaps: array<int, array{key: string, count: int, severity: string}>}
      */
     private function bankGaps(array $accounts): array
     {
@@ -394,8 +394,8 @@ class SetupStatusService
     }
 
     /**
-     * @param  list<array{id: int, uuid: string, label: string, account: string|null, amount: string, frequency: string, next_due_date: string}>  $recurring
-     * @return array{count: int, gaps: list<array{key: string, count: int, severity: string}>}
+     * @param  array<int, array{id: int, uuid: string, label: string, account: string|null, amount: string, frequency: string, next_due_date: string}>  $recurring
+     * @return array{count: int, gaps: array<int, array{key: string, count: int, severity: string}>}
      */
     private function recurringGaps(array $recurring, Carbon $today): array
     {
@@ -405,8 +405,8 @@ class SetupStatusService
     }
 
     /**
-     * @param  list<array{id: int, name: string, plan_amount: string|null, accounts: list<string>, people: list<array<string, string>>}>  $blocks
-     * @return array{count: int, gaps: list<array{key: string, count: int, severity: string}>}
+     * @param  array<int, array{id: int, name: string, plan_amount: string|null, accounts: array<int, string>, people: array<int, array<string, string>>}>  $blocks
+     * @return array{count: int, gaps: array<int, array{key: string, count: int, severity: string}>}
      */
     private function blockGaps(array $blocks): array
     {
@@ -418,8 +418,8 @@ class SetupStatusService
     }
 
     /**
-     * @param  array{items: list<array<string, mixed>>, owners_without: list<array{id: string, name: string}>}  $drawings
-     * @return array{count: int, gaps: list<array{key: string, count: int, severity: string}>}
+     * @param  array{items: array<int, array<string, mixed>>, owners_without: array<int, array{id: string, name: string}>}  $drawings
+     * @return array{count: int, gaps: array<int, array{key: string, count: int, severity: string}>}
      */
     private function drawingGaps(array $drawings): array
     {
@@ -429,8 +429,8 @@ class SetupStatusService
     }
 
     /**
-     * @param  array<int, list<string>>  $jobs
-     * @return array{count: int, gaps: list<array{key: string, count: int, severity: string}>}
+     * @param  array<int, array<int, string>>  $jobs
+     * @return array{count: int, gaps: array<int, array{key: string, count: int, severity: string}>}
      */
     private function jobGaps(array $jobs): array
     {
@@ -445,8 +445,8 @@ class SetupStatusService
     }
 
     /**
-     * @param  list<array{id: int, item: string, purchased_on: string, gross_amount: string, people: int}>  $acquisitions
-     * @return array{count: int, gaps: list<array{key: string, count: int, severity: string}>}
+     * @param  array<int, array{id: int, item: string, purchased_on: string, gross_amount: string, people: int}>  $acquisitions
+     * @return array{count: int, gaps: array<int, array{key: string, count: int, severity: string}>}
      */
     private function acquisitionGaps(array $acquisitions): array
     {
@@ -456,7 +456,7 @@ class SetupStatusService
     }
 
     /**
-     * @return array{count: int, gaps: list<array{key: string, count: int, severity: string}>}
+     * @return array{count: int, gaps: array<int, array{key: string, count: int, severity: string}>}
      */
     private function allocateGaps(string $organizationId, int $year): array
     {
@@ -466,7 +466,7 @@ class SetupStatusService
     }
 
     /**
-     * @return array{count: int, gaps: list<array{key: string, count: int, severity: string}>}
+     * @return array{count: int, gaps: array<int, array{key: string, count: int, severity: string}>}
      */
     private function reviewGaps(string $organizationId): array
     {
@@ -506,7 +506,7 @@ class SetupStatusService
     /**
      * Everyone named in a job's key.
      *
-     * @return list<string>
+     * @return array<int, string>
      */
     private function owners(string $organizationId): array
     {
@@ -521,7 +521,7 @@ class SetupStatusService
      * The active owners, or every active person while no key names anyone,
      * as the steering shares general costs.
      *
-     * @return list<string>
+     * @return array<int, string>
      */
     private function ownersOrActive(string $organizationId): array
     {
