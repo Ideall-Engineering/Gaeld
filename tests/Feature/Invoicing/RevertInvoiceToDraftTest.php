@@ -166,7 +166,7 @@ class RevertInvoiceToDraftTest extends TestCase
 
         $response = $this->actAsOrg()->post("/invoices/{$invoice->id}/revert-to-draft");
         $response->assertSessionHas('success', __('app.invoice_reverted_to_draft_settled_period'));
-        // FakeTimeMiddleware clears the test clock after each request.
+        // FakeTimeMiddleware clears the test clock after every request.
         $this->travelTo('2026-10-25');
         $invoice = app(FinalizeInvoiceAction::class)->execute($invoice->fresh());
 
