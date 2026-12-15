@@ -124,7 +124,12 @@ class SetupStatusService
 
         $figures = [];
         foreach (self::FIGURES as $figure => $keys) {
-            $missing = array_values(array_filter($keys, fn (string $key) => $byKey[$key]['state'] === 'gaps'));
+            $missing = [];
+            foreach ($keys as $key) {
+                if ($byKey[$key]['state'] === 'gaps') {
+                    $missing[] = $key;
+                }
+            }
             $figures[] = [
                 'key' => $figure,
                 'steps' => array_map(fn (string $key) => $byKey[$key]['number'], $keys),
