@@ -15,9 +15,10 @@ import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Tooltip, Lege
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend)
 
 /**
- * Revenue and expenses by month over a window the reader picks, booked in
- * full colour and still expected in light colour with a border. A click on
- * a month selects it for the month view below.
+ * Revenue and expenses by month over a window the reader picks, each
+ * stacked by category: booked in full colour, still expected light with a
+ * dashed border. The legend hides a category; a click on a month selects
+ * it for the month view below.
  */
 const props = defineProps({
   months: { type: Array, default: () => [] },
@@ -35,12 +36,11 @@ const { isDark } = useTheme()
 const today = new Date()
 const currentKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`
 
-const range = ref('year')
-const view = ref('both')
-const quarter = ref(Math.floor(today.getMonth() / 3) + 1)
-const month = ref(today.getMonth() + 1)
+// The window: a preset fills from and to; both can be set freely.
+const preset = ref('year')
 const from = ref(`${props.year}-01`)
 const to = ref(`${props.year}-12`)
+const showForecast = ref(true)
 
 function key(y, m) {
   return `${y}-${String(m).padStart(2, '0')}`
@@ -51,22 +51,23 @@ function addMonths(k, n) {
   return key(d.getFullYear(), d.getMonth() + 1)
 }
 
-const span = computed(() => {
-  const y = props.year
-  switch (range.value) {
-    case 'last12': return [addMonths(props.year === props.currentYear ? currentKey : key(y, 12), -11), props.year === props.currentYear ? currentKey : key(y, 12)]
-    case 'next12': return [props.year === props.currentYear ? currentKey : key(y, 1), addMonths(props.year === props.currentYear ? currentKey : key(y, 1), 11)]
-    case 'quarter': return [key(y, (quarter.value - 1) * 3 + 1), key(y, quarter.value * 3)]
-    case 'month': return [key(y, month.value), key(y, month.value)]
-    case 'custom': return from.value <= to.value ? [from.value, to.value] : [to.value, from.value]
-    default: return [key(y, 1), key(y, 12)]
+function applyPreset(value) {
+  preset.value = value
+  if (value === 'year') { from.value = key(props.year, 1); to.value = key(props.year, 12) }
+  if (value === 'previous') { from.value = key(props.year - 1, 1); to.value = key(props.year - 1, 12) }
+  if (value === 'last12') {
+    const end = props.year === props.currentYear ? currentKey : key(props.year, 12)
+    from.value = addMonths(end, -11)
+    to.value = end
   }
-})
+}
+function changeRange() {
+  preset.value = 'custom'
+}
 
-watch(() => props.year, (y) => {
-  from.value = `${y}-01`
-  to.value = `${y}-12`
-})
+watch(() => props.year, () => applyPreset(preset.value === 'custom' ? 'year' : preset.value))
+
+const span = computed(() => (from.value <= to.value ? [from.value, to.value] : [to.value, from.value]))
 
 const forecastByKey = computed(() => Object.fromEntries(props.forecast.map((f) => [f.key, f])))
 const available = computed(() => {
@@ -75,18 +76,51 @@ const available = computed(() => {
   return [...keys].sort()
 })
 
+// The categories each bar is stacked by; a click in the legend hides one.
+const categories = [
+  { key: 'jobs', side: 'revenue', color: '#166534', light: 'rgba(22,101,52,0.18)' },
+  { key: 'material', side: 'revenue', color: '#22c55e', light: 'rgba(34,197,94,0.18)' },
+  { key: 'other', side: 'revenue', color: '#86efac', light: 'rgba(134,239,172,0.25)' },
+  { key: 'wages', side: 'expenses', color: '#991b1b', light: 'rgba(153,27,27,0.18)' },
+  { key: 'rent', side: 'expenses', color: '#ea580c', light: 'rgba(234,88,12,0.18)' },
+  { key: 'other', side: 'expenses', color: '#f87171', light: 'rgba(248,113,113,0.22)' },
+]
+const hidden = ref(new Set())
+function id(c) {
+  return `${c.side}:${c.key}`
+}
+function toggle(c) {
+  const next = new Set(hidden.value)
+  next.has(id(c)) ? next.delete(id(c)) : next.add(id(c))
+  hidden.value = next
+}
+function categoryLabel(c) {
+  return t(`dash_cat_${c.side}_${c.key}`)
+}
+
+function part(byCategory, total, c, isFirst) {
+  // Older payloads without categories put the whole amount in the first one.
+  if (!byCategory) return isFirst ? Number(total ?? 0) : 0
+  return Number(byCategory[c.key] ?? 0)
+}
+
 const rows = computed(() => {
   const [start, end] = span.value
   const booked = Object.fromEntries(props.months.map((m) => [m.key, m]))
   return available.value
     .filter((k) => k >= start && k <= end)
-    .map((k) => ({
-      key: k,
-      revenue: Number(booked[k]?.revenue ?? 0),
-      expenses: Number(booked[k]?.expenses ?? 0),
-      expectedIncome: Number(forecastByKey.value[k]?.income ?? 0),
-      expectedExpenses: Number(forecastByKey.value[k]?.expenses ?? 0),
-    }))
+    .map((k) => {
+      const b = booked[k]
+      const f = forecastByKey.value[k]
+      const row = { key: k, booked: {}, expected: {} }
+      categories.forEach((c) => {
+        const first = c.key === (c.side === 'revenue' ? 'jobs' : 'wages')
+        row.booked[id(c)] = part(b?.[`${c.side}_by`], b?.[c.side], c, first)
+        const fSide = c.side === 'revenue' ? 'income' : 'expenses'
+        row.expected[id(c)] = showForecast.value ? part(f?.[`${fSide}_by`], f?.[fSide], c, first) : 0
+      })
+      return row
+    })
 })
 
 const labels = computed(() => rows.value.map((r) => {
@@ -95,20 +129,29 @@ const labels = computed(() => rows.value.map((r) => {
   return y === props.year ? name : `${name} ${String(y).slice(2)}`
 }))
 
-const showBooked = computed(() => view.value !== 'forecast')
-const showExpected = computed(() => view.value !== 'actual')
+const visible = computed(() => categories.filter((c) => !hidden.value.has(id(c))))
 
 const chartData = computed(() => ({
   labels: labels.value,
   datasets: [
-    showBooked.value && { label: t('dash_chart_revenue_booked'), data: rows.value.map((r) => r.revenue), backgroundColor: 'hsl(142 71% 40%)', stack: 'revenue', borderRadius: 3 },
-    showExpected.value && { label: t('dash_chart_revenue_expected'), data: rows.value.map((r) => r.expectedIncome), backgroundColor: 'hsl(142 71% 45% / 0.2)', borderColor: 'hsl(142 71% 40%)', borderWidth: 1.5, stack: 'revenue', borderRadius: 3 },
-    showBooked.value && { label: t('dash_chart_expenses_booked'), data: rows.value.map((r) => r.expenses), backgroundColor: 'hsl(0 72% 51%)', stack: 'expenses', borderRadius: 3 },
-    showExpected.value && { label: t('dash_chart_expenses_expected'), data: rows.value.map((r) => r.expectedExpenses), backgroundColor: 'hsl(0 72% 51% / 0.2)', borderColor: 'hsl(0 72% 51%)', borderWidth: 1.5, stack: 'expenses', borderRadius: 3 },
-  ].filter(Boolean),
+    ...visible.value.map((c) => ({
+      label: categoryLabel(c),
+      data: rows.value.map((r) => r.booked[id(c)]),
+      backgroundColor: c.color,
+      stack: c.side,
+    })),
+    ...(showForecast.value ? visible.value.map((c) => ({
+      label: `${categoryLabel(c)} (${t('dash_chart_expected')})`,
+      data: rows.value.map((r) => r.expected[id(c)]),
+      backgroundColor: c.light,
+      borderColor: c.color,
+      borderWidth: 1.5,
+      stack: c.side,
+    })) : []),
+  ],
 }))
 
-const hasData = computed(() => rows.value.some((r) => r.revenue || r.expenses || r.expectedIncome || r.expectedExpenses))
+const hasData = computed(() => rows.value.some((r) => Object.values(r.booked).some(Boolean) || Object.values(r.expected).some(Boolean)))
 
 // Shades the selected month behind its bars.
 const highlight = {
@@ -141,14 +184,18 @@ const options = computed(() => {
     plugins: {
       // Read by the highlight; also makes a new selection redraw the chart.
       dashboardMonthHighlight: { selected: props.selected },
-      legend: { position: 'bottom', labels: { color: tickColor } },
+      legend: { display: false },
       tooltip: {
+        filter: (item) => Number(item.raw) !== 0,
         callbacks: {
           label: (item) => ` ${item.dataset.label}: ${formatCurrency(item.raw)}`,
           footer: (items) => {
             const r = rows.value[items[0]?.dataIndex]
             if (!r) return ''
-            const net = (showBooked.value ? r.revenue - r.expenses : 0) + (showExpected.value ? r.expectedIncome - r.expectedExpenses : 0)
+            const net = visible.value.reduce((sum, c) => {
+              const v = r.booked[id(c)] + r.expected[id(c)]
+              return sum + (c.side === 'revenue' ? v : -v)
+            }, 0)
             return `${t('dash_chart_result')}: ${formatCurrency(net)}`
           },
         },
@@ -169,10 +216,6 @@ const options = computed(() => {
   }
 })
 
-const quarters = [1, 2, 3, 4]
-const monthNames = computed(() => Array.from({ length: 12 }, (_, i) =>
-  new Intl.DateTimeFormat(intlLocale(locale.value), { month: 'long' }).format(new Date(2000, i, 1))
-))
 const selectClass = 'rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-1 text-xs'
 </script>
 
@@ -181,33 +224,23 @@ const selectClass = 'rounded-md border border-[hsl(var(--border))] bg-[hsl(var(-
     <CardHeader>
       <CardTitle>{{ t('revenue_vs_expenses') }}</CardTitle>
       <CardDescription>{{ t('dash_chart_desc') }}</CardDescription>
-      <div class="mt-2 flex flex-wrap items-center gap-2">
-        <div class="inline-flex overflow-hidden rounded-md border border-[hsl(var(--border))] text-xs">
-          <button
-            v-for="r in ['year', 'last12', 'next12', 'quarter', 'month', 'custom']"
-            :key="r"
-            type="button"
-            :class="['px-2 py-1', range === r ? 'bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]' : 'hover:bg-[hsl(var(--muted))]']"
-            @click="range = r"
-          >{{ t('dash_range_' + r) }}</button>
-        </div>
-        <select v-if="range === 'quarter'" v-model.number="quarter" :class="selectClass">
-          <option v-for="q in quarters" :key="q" :value="q">Q{{ q }} {{ year }}</option>
+      <div class="mt-2 flex flex-wrap items-center gap-3 text-sm">
+        <select :value="preset" :class="selectClass" @change="applyPreset($event.target.value)">
+          <option value="year">{{ t('dash_range_year_n', { year }) }}</option>
+          <option value="previous">{{ t('dash_range_year_n', { year: year - 1 }) }}</option>
+          <option value="last12">{{ t('dash_range_last12') }}</option>
+          <option value="custom" disabled>{{ t('dash_range_custom') }}</option>
         </select>
-        <select v-if="range === 'month'" v-model.number="month" :class="selectClass">
-          <option v-for="(name, i) in monthNames" :key="i" :value="i + 1">{{ name }} {{ year }}</option>
-        </select>
-        <template v-if="range === 'custom'">
-          <span class="text-xs">{{ t('dash_from') }}</span>
-          <select v-model="from" :class="selectClass"><option v-for="k in available" :key="k" :value="k">{{ k }}</option></select>
-          <span class="text-xs">{{ t('dash_to') }}</span>
-          <select v-model="to" :class="selectClass"><option v-for="k in available" :key="k" :value="k">{{ k }}</option></select>
-        </template>
-        <select v-model="view" :class="[selectClass, 'ml-auto']">
-          <option value="both">{{ t('dash_view_both') }}</option>
-          <option value="actual">{{ t('dash_view_actual') }}</option>
-          <option value="forecast">{{ t('dash_view_forecast') }}</option>
-        </select>
+        <span class="inline-flex items-center gap-1.5 text-[hsl(var(--muted-foreground))]">
+          {{ t('dash_from') }}
+          <select v-model="from" :class="selectClass" @change="changeRange"><option v-for="k in available" :key="k" :value="k">{{ k }}</option></select>
+          {{ t('dash_to') }}
+          <select v-model="to" :class="selectClass" @change="changeRange"><option v-for="k in available" :key="k" :value="k">{{ k }}</option></select>
+        </span>
+        <label class="inline-flex cursor-pointer items-center gap-1.5">
+          <input v-model="showForecast" type="checkbox" class="rounded border-[hsl(var(--border))]" />
+          {{ t('dash_show_forecast') }}
+        </label>
       </div>
     </CardHeader>
     <CardContent>
@@ -217,7 +250,22 @@ const selectClass = 'rounded-md border border-[hsl(var(--border))] bg-[hsl(var(-
           <p class="text-sm text-[hsl(var(--muted-foreground))]">{{ t('no_data') }}</p>
         </div>
       </div>
-      <p class="mt-2 text-xs text-[hsl(var(--muted-foreground))]">{{ t('dash_chart_hint') }}</p>
+      <div class="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
+        <template v-for="(c, i) in categories" :key="id(c)">
+          <span v-if="i === 3" class="h-3.5 w-px bg-[hsl(var(--border))]" aria-hidden="true" />
+          <button
+            type="button"
+            :class="['inline-flex items-center gap-1.5', hidden.has(id(c)) ? 'text-[hsl(var(--muted-foreground))] line-through opacity-60' : '']"
+            :aria-pressed="!hidden.has(id(c))"
+            @click="toggle(c)"
+          >
+            <span class="inline-block h-2.5 w-2.5 rounded-full" :style="{ background: hidden.has(id(c)) ? '#d4d4d8' : c.color }" />
+            {{ categoryLabel(c) }}
+          </button>
+        </template>
+        <span class="text-[hsl(var(--muted-foreground))]">{{ t('dash_legend_click_hides') }}</span>
+      </div>
+      <p class="mt-1 text-center text-xs text-[hsl(var(--muted-foreground))]">{{ t('dash_chart_hint') }}</p>
     </CardContent>
   </Card>
 </template>

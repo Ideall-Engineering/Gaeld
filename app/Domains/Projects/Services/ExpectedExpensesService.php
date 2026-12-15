@@ -21,6 +21,7 @@ use App\Domains\Payroll\Models\SalarySlip;
 use App\Domains\Projects\Enums\AcquisitionStatus;
 use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\PlannedExpense;
+use App\Support\ChartCategory;
 use App\Support\Money;
 use Illuminate\Support\Carbon;
 
@@ -152,6 +153,7 @@ class ExpectedExpensesService
         }
         $income = array_fill_keys($keys, '0.00');
         $costs = array_fill_keys($keys, '0.00');
+        $costsBy = array_fill_keys($keys, ChartCategory::zero(ChartCategory::EXPENSES));
         $cashIn = array_fill_keys($keys, '0.00');
         $cashOut = array_fill_keys($keys, '0.00');
         $vatByQuarter = [];
@@ -192,6 +194,8 @@ class ExpectedExpensesService
                 }
                 if ($row['in_result']) {
                     $costs[$key] = Money::add($costs[$key], $row['amount']);
+                    $category = ChartCategory::expense($row['account'] ?? null, $row['source'] ?? null);
+                    $costsBy[$key][$category] = Money::add($costsBy[$key][$category], $row['amount']);
                     // Input VAT comes back with the quarter's settlement.
                     $addVat($key, Money::negate(Money::subtract($row['gross'], $row['amount'])));
                 }
@@ -213,7 +217,7 @@ class ExpectedExpensesService
         foreach ($keys as $key) {
             $result = Money::add($result, Money::subtract($income[$key], $costs[$key]));
             $bank = Money::subtract(Money::add($bank, $cashIn[$key]), $cashOut[$key]);
-            $out[] = ['key' => $key, 'income' => $income[$key], 'expenses' => $costs[$key], 'cash_in' => $cashIn[$key], 'cash_out' => $cashOut[$key], 'result' => $result, 'bank' => $bank];
+            $out[] = ['key' => $key, 'income' => $income[$key], 'expenses' => $costs[$key], 'expenses_by' => $costsBy[$key], 'cash_in' => $cashIn[$key], 'cash_out' => $cashOut[$key], 'result' => $result, 'bank' => $bank];
         }
 
         return ['bank_today' => $bankToday, 'months' => $out];
