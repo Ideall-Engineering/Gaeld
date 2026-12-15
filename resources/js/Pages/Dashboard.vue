@@ -44,6 +44,7 @@ const props = defineProps({
   expenses: { type: [Number, String], default: 0 },
   balance: { type: [Number, String], default: 0 },
   cashBalance: { type: [Number, String], default: 0 },
+  cashAccounts: { type: Array, default: () => [] },
   unpaidInvoices: { type: Object, default: () => ({ count: 0, total: 0 }) },
   pendingExpenses: { type: Object, default: () => ({ count: 0, total: 0 }) },
   previousRevenue: { type: [Number, String], default: 0 },
@@ -97,11 +98,15 @@ function safePercent(val) {
 }
 
 const summaryCards = computed(() => [
-  { title: t('cash_balance'), value: formatCurrency(contract.value.cashBalance), icon: Wallet, color: asNumber(contract.value.cashBalance) >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400', trend: null },
+  { key: 'cash', title: t('cash_balance'), value: formatCurrency(contract.value.cashBalance), icon: Wallet, color: asNumber(contract.value.cashBalance) >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400', trend: null },
   { title: t('revenue'), value: formatCurrency(contract.value.revenue), icon: TrendingUp, color: 'text-green-600 dark:text-green-400', trend: yoyChange(contract.value.revenue, contract.value.previousRevenue) },
   { title: t('expenses'), value: formatCurrency(contract.value.expenses), icon: TrendingDown, color: 'text-red-600 dark:text-red-400', trend: yoyChange(contract.value.expenses, contract.value.previousExpenses) },
   { title: t('profit'), value: formatCurrency(profit.value), icon: ArrowRightLeft, color: profit.value >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400', trend: yoyChange(profit.value, previousProfit.value) },
 ])
+
+// Which bank accounts the cash balance is made of. Shown only when there is
+// more than one, since a single row would just repeat the total.
+const cashBreakdown = computed(() => contract.value.cashAccounts ?? [])
 
 // ── Chart ──────────────────────────────────────────────────────────────
 
@@ -344,7 +349,17 @@ const transactionColumns = computed(() => [
         :icon="card.icon"
         :icon-class="card.color"
         :trend="card.trend"
-      />
+      >
+        <dl
+          v-if="card.key === 'cash' && cashBreakdown.length > 1"
+          class="mt-2 space-y-0.5 text-xs text-gray-600 dark:text-gray-300"
+        >
+          <div v-for="row in cashBreakdown" :key="row.code + row.label" class="flex justify-between gap-2">
+            <dt class="truncate" :title="row.label">{{ row.label }}</dt>
+            <dd :class="['shrink-0 tabular-nums', asNumber(row.balance) < 0 ? 'text-red-600 dark:text-red-400' : '']">{{ formatCurrency(row.balance) }}</dd>
+          </div>
+        </dl>
+      </StatCard>
     </div>
 
     <!-- Liquidity runway (hidden until there is something to project from) -->

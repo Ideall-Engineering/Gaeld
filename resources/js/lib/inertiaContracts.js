@@ -14,6 +14,11 @@ const dashboardSchema = z.object({
   expenses: moneyValue.optional(),
   balance: moneyValue.optional(),
   cashBalance: moneyValue.optional(),
+  cashAccounts: z.array(z.object({
+    label: z.string(),
+    code: z.string().optional(),
+    balance: moneyValue,
+  }).passthrough()).optional(),
   unpaidInvoices: z.object({
     count: z.coerce.number().optional(),
     total: moneyValue.optional(),
@@ -139,6 +144,7 @@ const DASHBOARD_FALLBACK = {
   expenses: 0,
   balance: 0,
   cashBalance: 0,
+  cashAccounts: [],
   unpaidInvoices: { count: 0, total: 0 },
   pendingExpenses: { count: 0, total: 0 },
   previousRevenue: 0,

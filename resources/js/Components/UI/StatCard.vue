@@ -24,6 +24,7 @@ const { t } = useTranslations()
     </CardHeader>
     <CardContent>
       <div class="text-2xl font-bold">{{ value }}</div>
+      <slot />
       <p
         v-if="trend !== null && Number.isFinite(parseFloat(trend))"
         :class="['mt-1 text-xs', parseFloat(trend) >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400']"
