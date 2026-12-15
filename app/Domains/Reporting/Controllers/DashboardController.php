@@ -120,9 +120,11 @@ class DashboardController extends Controller
         abort_unless(ProjectsModule::enabledFor($currentOrg->get()) && $request->user()->can('viewSteering', Project::class), 403);
 
         $year = $this->requestedYear($request) ?? (int) now()->year;
+        /** @var list<array<string, mixed>> $people */
         $people = $steeringService->forYear($currentOrg->id(), $year)['people'];
-        $person = collect($people)->firstWhere('employee_id', $employee);
-        abort_if($person === null, 404);
+        $matches = array_values(array_filter($people, fn (array $p) => (string) $p['employee_id'] === $employee));
+        abort_if($matches === [], 404);
+        $person = $matches[0];
 
         return Inertia::render('Dashboard/Person', [
             'year' => $year,
