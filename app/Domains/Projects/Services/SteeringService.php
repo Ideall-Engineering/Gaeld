@@ -517,7 +517,8 @@ class SteeringService
         $byId = $projects->keyBy('id');
         $shares = ProjectShare::withoutGlobalScopes()->where('organization_id', $organizationId)->get()->groupBy('cost_center_id');
 
-        $months = [];
+        /** @var array<string, array<string, array<int, string>>> $months kind => employee id => month => amount */
+        $months = ['booked' => [], 'expected' => []];
         $add = function (string $kind, int $month, ?int $jobId, string $amount) use (&$months, $byId, $shares): void {
             $job = $jobId !== null ? $byId->get($jobId) : null;
             if ($job === null || ! Money::isPositive($amount)) {
@@ -528,8 +529,7 @@ class SteeringService
                 return;
             }
             foreach ($this->split($amount, $key) as $employeeId => $part) {
-                $months[$employeeId] ??= ['booked' => array_fill(1, 12, '0.00'), 'expected' => array_fill(1, 12, '0.00')];
-                $months[$employeeId][$kind][$month] = Money::add($months[$employeeId][$kind][$month], $part);
+                $months[$kind][$employeeId][$month] = Money::add($months[$kind][$employeeId][$month] ?? '0.00', $part);
             }
         };
 
@@ -571,7 +571,18 @@ class SteeringService
             }
         }
 
-        return $months;
+        $out = [];
+        foreach (array_unique([...array_keys($months['booked']), ...array_keys($months['expected'])]) as $employeeId) {
+            $booked = [];
+            $expected = [];
+            foreach (range(1, 12) as $month) {
+                $booked[$month] = $months['booked'][$employeeId][$month] ?? '0.00';
+                $expected[$month] = $months['expected'][$employeeId][$month] ?? '0.00';
+            }
+            $out[(string) $employeeId] = ['booked' => $booked, 'expected' => $expected];
+        }
+
+        return $out;
     }
 
     /**
