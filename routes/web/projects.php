@@ -11,6 +11,7 @@ use App\Domains\Projects\Controllers\ProjectController;
 use App\Domains\Projects\Controllers\ProjectJournalController;
 use App\Domains\Projects\Controllers\ProjectReportController;
 use App\Domains\Projects\Controllers\PurchaseCarrierController;
+use App\Domains\Projects\Controllers\SetupController;
 use App\Domains\Projects\Controllers\SteeringController;
 use App\Domains\Projects\Controllers\UnallocatedLinesController;
 use App\Http\Middleware\EnsureProjectsModule;
@@ -20,6 +21,13 @@ use Illuminate\Support\Facades\Route;
 // switched the module on.
 Route::middleware(EnsureProjectsModule::class)->group(function () {
     Route::get('/projects', [ProjectController::class, 'index'])->name('projects.index');
+    // Projects v2: the steps towards the steering, beside the pages above.
+    Route::get('/projects/v2', [SetupController::class, 'overview'])->name('projects.v2.overview');
+    Route::get('/projects/v2/basics', [SetupController::class, 'basics'])->name('projects.v2.basics');
+    Route::get('/projects/v2/plan', [SetupController::class, 'plan'])->name('projects.v2.plan');
+    Route::get('/projects/v2/jobs', [SetupController::class, 'jobs'])->name('projects.v2.jobs');
+    Route::get('/projects/v2/reconcile', [SetupController::class, 'reconcile'])->name('projects.v2.reconcile');
+    Route::get('/projects/v2/steering', [SetupController::class, 'steering'])->name('projects.v2.steering');
     Route::post('/projects', [ProjectController::class, 'store'])->name('projects.store');
     Route::get('/projects/export', [ProjectController::class, 'export'])->name('projects.export');
     Route::get('/projects/plan', [BudgetGroupController::class, 'index'])->name('projects.plan');
