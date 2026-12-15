@@ -1,43 +1,22 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { usePage, Link } from '@inertiajs/vue3'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { usePage, Link, router } from '@inertiajs/vue3'
 import AppLayout from '@/Components/AppLayout.vue'
-import Card from '@/Components/UI/Card.vue'
-import CardHeader from '@/Components/UI/CardHeader.vue'
-import CardTitle from '@/Components/UI/CardTitle.vue'
-import CardDescription from '@/Components/UI/CardDescription.vue'
-import CardContent from '@/Components/UI/CardContent.vue'
-import DataTable from '@/Components/UI/DataTable.vue'
-import StatCard from '@/Components/UI/StatCard.vue'
+import BreakdownTile from '@/Components/Dashboard/BreakdownTile.vue'
+import TodoPanel from '@/Components/Dashboard/TodoPanel.vue'
+import PeopleEarnings from '@/Components/Dashboard/PeopleEarnings.vue'
+import PersonDetail from '@/Components/Dashboard/PersonDetail.vue'
+import RevenueExpenseChart from '@/Components/Dashboard/RevenueExpenseChart.vue'
+import MonthDetail from '@/Components/Dashboard/MonthDetail.vue'
+import ExpectedIncomeDetail from '@/Components/Dashboard/ExpectedIncomeDetail.vue'
+import ExpectedExpensesDetail from '@/Components/Dashboard/ExpectedExpensesDetail.vue'
+import QuickReceiptButton from '@/Components/QuickReceiptButton.vue'
 import { useFormatters } from '@/lib/useFormatters'
 import { useTranslations } from '@/lib/useTranslations'
-import { useTheme } from '@/lib/useTheme'
-import { TrendingUp, TrendingDown, ArrowRightLeft, Wallet, X, AlertTriangle, Receipt, Target, ScanLine, Rocket, Clock } from 'lucide-vue-next'
-import HelpText from '@/Components/HelpText.vue'
-import QuickReceiptButton from '@/Components/QuickReceiptButton.vue'
-import LiquidityRunwayCard from '@/Components/Dashboard/LiquidityRunwayCard.vue'
-import MonthlyAccountsCard from '@/Components/Dashboard/MonthlyAccountsCard.vue'
-import { normalizeDashboardContract } from '@/lib/inertiaContracts'
-import { Bar } from 'vue-chartjs'
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  BarElement,
-  LineElement,
-  PointElement,
-  Filler,
-  Title,
-  Tooltip,
-  Legend,
-} from 'chart.js'
-import { intlLocale } from '@/lib/utils'
-
-ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, Filler, Title, Tooltip, Legend)
+import { Rocket } from 'lucide-vue-next'
 
 const { t } = useTranslations()
-const { formatCurrency, formatDate, intlMonthName, locale } = useFormatters()
-const { isDark } = useTheme()
+const { formatCurrency } = useFormatters()
 
 const props = defineProps({
   revenue: { type: [Number, String], default: 0 },
@@ -45,229 +24,124 @@ const props = defineProps({
   balance: { type: [Number, String], default: 0 },
   cashBalance: { type: [Number, String], default: 0 },
   cashAccounts: { type: Array, default: () => [] },
-  unpaidInvoices: { type: Object, default: () => ({ count: 0, total: 0 }) },
-  pendingExpenses: { type: Object, default: () => ({ count: 0, total: 0 }) },
-  previousRevenue: { type: [Number, String], default: 0 },
-  previousExpenses: { type: [Number, String], default: 0 },
-  previousBalance: { type: [Number, String], default: 0 },
-  hasPreviousYearData: { type: Boolean, default: false },
-  budgetSummary: { type: Object, default: null },
-  vatSummary: { type: Object, default: null },
-  receivablesAging: { type: Object, default: null },
-  recentTransactions: { type: Array, default: () => [] },
-  monthlyBreakdown: { type: Object, default: () => ({ monthIndices: [], revenue: [], expenses: [], forecast: [], revenueItems: [], expenseItems: [], forecastItems: [] }) },
-  liquidityForecast: { type: Object, default: null },
-  pendingOcrScans: { type: Number, default: 0 },
   displayYear: { type: Number, default: () => new Date().getFullYear() },
-  monthlyAccounts: { type: Object, default: () => ({ revenue: {}, expenses: {} }) },
-  displayMonth: { type: Number, default: () => new Date().getMonth() + 1 },
+  currentYear: { type: Number, default: () => new Date().getFullYear() },
+  chartMonths: { type: Array, default: () => [] },
+  steering: { type: Object, default: null },
+  todos: { type: Array, default: () => [] },
   isEmptyState: { type: Boolean, default: false },
   hasExportModule: { type: Boolean, default: false },
-  expiredFiscalYear: { type: Object, default: null },
 })
 
-const contract = computed(() => normalizeDashboardContract(props))
+const showOnboardingBanner = computed(() => !usePage().props.auth?.user?.onboarding_completed_at)
 
-const showOnboardingBanner = computed(
-  () => !usePage().props.auth?.user?.onboarding_completed_at
-)
-
-function asNumber(value) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : 0
-}
-
-const profit = computed(() => asNumber(contract.value.revenue) - asNumber(contract.value.expenses))
-const previousProfit = computed(() => asNumber(contract.value.previousRevenue) - asNumber(contract.value.previousExpenses))
-
-function yoyChange(current, previous) {
-  // Only compare against the previous year when the org actually had
-  // activity then; otherwise the percentage is meaningless (e.g. -100% or
-  // unbounded growth from a near-zero baseline).
-  if (!contract.value.hasPreviousYearData) return null
-  const prev = Number(previous)
-  const cur = Number(current)
-  if (!prev || !Number.isFinite(prev) || !Number.isFinite(cur)) return null
-  const result = (cur - prev) / Math.abs(prev) * 100
-  return Number.isFinite(result) ? result.toFixed(1) : null
-}
-
-function safePercent(val) {
-  const n = parseFloat(val)
+function num(value) {
+  const n = Number(value)
   return Number.isFinite(n) ? n : 0
 }
 
-const summaryCards = computed(() => [
-  { key: 'cash', title: t('cash_balance'), value: formatCurrency(contract.value.cashBalance), icon: Wallet, color: asNumber(contract.value.cashBalance) >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400', trend: null },
-  { title: t('revenue'), value: formatCurrency(contract.value.revenue), icon: TrendingUp, color: 'text-green-600 dark:text-green-400', trend: yoyChange(contract.value.revenue, contract.value.previousRevenue) },
-  { title: t('expenses'), value: formatCurrency(contract.value.expenses), icon: TrendingDown, color: 'text-red-600 dark:text-red-400', trend: yoyChange(contract.value.expenses, contract.value.previousExpenses) },
-  { title: t('profit'), value: formatCurrency(profit.value), icon: ArrowRightLeft, color: profit.value >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400', trend: yoyChange(profit.value, previousProfit.value) },
-])
+// ── Year ─────────────────────────────────────────────────────────────
 
-// Which bank accounts the cash balance is made of. Shown only when there is
-// more than one, since a single row would just repeat the total.
-const cashBreakdown = computed(() => contract.value.cashAccounts ?? [])
-
-// ── Chart ──────────────────────────────────────────────────────────────
-
-const chartLabels = computed(() => {
-  const indices = contract.value.monthlyBreakdown.monthIndices
-  if (!indices?.length) {
-    return Array.from({ length: 12 }, (_, i) =>
-      new Intl.DateTimeFormat(intlLocale(locale.value), { month: 'short' }).format(new Date(2000, i, 1))
-    )
-  }
-  return indices.map((idx) =>
-    new Intl.DateTimeFormat(intlLocale(locale.value), { month: 'short' }).format(new Date(2000, idx - 1, 1))
-  )
+const years = computed(() => {
+  const list = []
+  for (let y = props.currentYear + 1; y >= props.currentYear - 4; y--) list.push(y)
+  if (!list.includes(props.displayYear)) list.push(props.displayYear)
+  return list
 })
 
-const chartData = computed(() => ({
-  labels: chartLabels.value,
-  datasets: [
-    {
-      label: t('revenue'),
-      data: contract.value.monthlyBreakdown.revenue?.length ? contract.value.monthlyBreakdown.revenue : Array(12).fill(0),
-      backgroundColor: 'hsl(142 71% 45% / 0.8)',
-      borderRadius: 4,
-    },
-    {
-      label: t('expenses'),
-      data: contract.value.monthlyBreakdown.expenses?.length ? contract.value.monthlyBreakdown.expenses : Array(12).fill(0),
-      backgroundColor: 'hsl(0 84% 60% / 0.8)',
-      borderRadius: 4,
-    },
-    {
-      label: t('forecast'),
-      data: contract.value.monthlyBreakdown.forecast?.length ? contract.value.monthlyBreakdown.forecast : Array(12).fill(0),
-      backgroundColor: 'hsl(45 93% 58% / 0.3)',
-      borderColor: 'hsl(45 93% 47% / 1)',
-      borderWidth: 2,
-      borderRadius: 4,
-    },
-  ],
-}))
+function changeYear(event) {
+  router.get('/dashboard', { year: event.target.value }, { preserveScroll: true })
+}
 
+// ── Details, kept in the URL so a reload or a shared link opens them ─
+
+const detail = ref(null)
 const selectedMonth = ref(null)
 
-function onChartClick(_event, elements) {
-  if (!elements.length) return
-  const index = elements[0].index
-  const monthIndex = contract.value.monthlyBreakdown.monthIndices?.[index] ?? (index + 1)
-  selectedMonth.value = selectedMonth.value === monthIndex ? null : monthIndex
+function writeUrl() {
+  const url = new URL(window.location.href)
+  detail.value ? url.searchParams.set('detail', detail.value) : url.searchParams.delete('detail')
+  selectedMonth.value ? url.searchParams.set('month', selectedMonth.value) : url.searchParams.delete('month')
+  window.history.replaceState(window.history.state, '', url)
 }
 
-function clearMonthFilter() {
-  selectedMonth.value = null
+async function open(value) {
+  detail.value = value
+  writeUrl()
+  await nextTick()
+  document.getElementById('dashboard-detail-' + value.split(':')[0])?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-const filteredTransactions = computed(() => {
-  if (!selectedMonth.value) return contract.value.recentTransactions
-  return contract.value.recentTransactions.filter((transaction) => {
-    const d = new Date(transaction.date)
-    return d.getFullYear() === contract.value.displayYear && d.getMonth() === selectedMonth.value - 1
-  })
+function closeDetail() {
+  detail.value = null
+  writeUrl()
+}
+
+function selectMonth(key) {
+  selectedMonth.value = key
+  writeUrl()
+}
+
+onMounted(() => {
+  const params = new URLSearchParams(window.location.search)
+  if (params.get('detail')) detail.value = params.get('detail')
+  if (/^\d{4}-\d{2}$/.test(params.get('month') ?? '')) selectedMonth.value = params.get('month')
 })
 
-const transactionsTitle = computed(() => {
-  if (selectedMonth.value) {
-    return t('transactions_month', { month: intlMonthName(selectedMonth.value - 1), year: contract.value.displayYear })
-  }
-  return t('recent_transactions')
+const detailKind = computed(() => detail.value?.split(':')[0] ?? null)
+const detailArg = computed(() => detail.value?.split(':')[1] ?? '')
+
+// ── Tiles ────────────────────────────────────────────────────────────
+
+const cashRows = computed(() => props.cashAccounts.length > 1
+  ? props.cashAccounts.map((row) => ({ key: row.code + row.label, label: row.label, amount: row.balance }))
+  : [])
+
+const incomeRows = computed(() => (props.steering?.income?.groups ?? [])
+  .filter((g) => g.count > 0)
+  .map((g) => ({ key: g.key, label: t('dash_income_' + g.key), amount: g.amount, dashed: !g.sure, open: 'income:' + g.key })))
+
+const expenseRows = computed(() => (props.steering?.expenses?.groups ?? [])
+  .filter((g) => g.count > 0)
+  .map((g) => ({ key: g.key, label: t('dash_expenses_' + g.key), amount: g.amount, open: 'expenses:' + g.key })))
+
+const result = computed(() => props.steering?.result ?? null)
+const resultRows = computed(() => {
+  const r = result.value
+  if (!r) return []
+  return [
+    { key: 'play', label: t('dash_result_play'), amount: -num(r.play), open: 'people' },
+    { key: 'after', label: t('dash_result_after'), amount: r.profit_after, strong: true, open: 'people' },
+    { key: 'bank_start', label: t('dash_result_bank_start', { year: props.displayYear }), amount: r.opening_bank },
+    { key: 'bank_end', label: t('dash_result_bank_end', { year: props.displayYear }), amount: r.bank_end },
+  ].filter((row) => row.amount !== null && row.amount !== undefined)
 })
 
-const chartOptions = computed(() => {
-  const tickColor = isDark.value ? 'rgba(237,237,237,0.7)' : 'rgba(20,20,20,0.6)'
-  const gridColor = isDark.value ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'
+const profit = computed(() => num(props.revenue) - num(props.expenses))
 
-  return {
-    responsive: true,
-    maintainAspectRatio: false,
-    interaction: { mode: 'index', intersect: false },
-    onClick: onChartClick,
-    plugins: {
-      legend: {
-        position: 'bottom',
-        labels: { color: tickColor },
-      },
-      tooltip: {
-        callbacks: {
-          title: (items) => {
-            if (!items.length) return ''
-            return `${items[0].label} ${contract.value.displayYear}`
-          },
-          label: (item) => ` ${item.dataset.label}: ${formatCurrency(item.raw)}`,
-          afterBody: (items) => {
-            if (!items.length) return ''
-            const index = items[0].dataIndex
-            const rev = contract.value.monthlyBreakdown.revenue?.[index] ?? 0
-            const exp = contract.value.monthlyBreakdown.expenses?.[index] ?? 0
-            const fc = contract.value.monthlyBreakdown.forecast?.[index] ?? 0
-            const net = rev - exp
-            const lines = []
+// ── Month view ───────────────────────────────────────────────────────
 
-            const revItems = contract.value.monthlyBreakdown.revenueItems?.[index] ?? []
-            const expItems = contract.value.monthlyBreakdown.expenseItems?.[index] ?? []
-            const fcItems = contract.value.monthlyBreakdown.forecastItems?.[index] ?? []
-
-            if (revItems.length) {
-              lines.push('', `── ${t('revenue')} ──`)
-              revItems.forEach((i) => lines.push(`  ${i}`))
-            }
-            if (expItems.length) {
-              lines.push('', `── ${t('expenses')} ──`)
-              expItems.forEach((i) => lines.push(`  ${i}`))
-            }
-            if (fcItems.length) {
-              lines.push('', `── ${t('forecast')} ──`)
-              fcItems.forEach((i) => lines.push(`  ${i}`))
-            }
-
-            lines.push('')
-            const sign = net >= 0 ? t('profit') : t('loss')
-            lines.push(`${sign}: ${formatCurrency(Math.abs(net))}`)
-            if (fc > 0) {
-              lines.push(`${t('with_forecast')}: ${formatCurrency(Math.abs(net + fc))}`)
-            }
-
-            return lines
-          },
-        },
-      },
-    },
-    scales: {
-      x: {
-        ticks: { color: tickColor },
-        grid: { color: gridColor },
-      },
-      y: {
-        beginAtZero: true,
-        ticks: {
-          color: tickColor,
-          callback: (value) => 'CHF ' + new Intl.NumberFormat(intlLocale(locale.value), { notation: 'compact', maximumFractionDigits: 1 }).format(value),
-        },
-        grid: { color: gridColor },
-      },
-    },
-  }
-})
-
-const hasChartData = computed(() => {
-  const bd = contract.value.monthlyBreakdown
-  return (bd.revenue ?? []).some(v => v > 0) || (bd.expenses ?? []).some(v => v > 0)
-})
-
-const transactionColumns = computed(() => [
-  { key: 'date', label: t('date'), format: (v) => formatDate(v) },
-  { key: 'description', label: t('description') },
-  { key: 'reference', label: t('reference') },
-  { key: 'amount', label: t('amount'), class: 'text-right' },
-])
+const today = new Date()
+const currentMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`
+const monthShown = computed(() => selectedMonth.value
+  ?? (props.displayYear === props.currentYear ? currentMonthKey : `${props.displayYear}-12`))
 </script>
 
 <template>
   <AppLayout :title="t('dashboard')" help-page="getting-started">
-    <!-- Finish-setup prompt for users who haven't completed the onboarding wizard -->
+    <div class="mb-4 flex items-center gap-2">
+      <label class="text-sm text-[hsl(var(--muted-foreground))]" for="dashboard-year">{{ t('dash_year') }}</label>
+      <select
+        id="dashboard-year"
+        :value="displayYear"
+        class="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-1 text-sm"
+        :aria-label="t('dash_year')"
+        @change="changeYear"
+      >
+        <option v-for="y in years" :key="y" :value="y">{{ y }}</option>
+      </select>
+    </div>
+
     <Link
       v-if="showOnboardingBanner"
       href="/welcome"
@@ -283,7 +157,6 @@ const transactionColumns = computed(() => [
       <span class="text-sm font-medium text-[hsl(var(--primary))]">{{ t('onboarding_banner_cta') }}</span>
     </Link>
 
-    <!-- Empty state: no activity yet — guide the user to their first action -->
     <div
       v-if="isEmptyState"
       class="mb-6 rounded-lg border-2 border-dashed border-[hsl(var(--border))] p-8 text-center"
@@ -291,265 +164,101 @@ const transactionColumns = computed(() => [
       <h3 class="text-lg font-semibold">{{ t('dashboard_empty_state_title') }}</h3>
       <p class="mt-2 text-sm text-[hsl(var(--muted-foreground))]">{{ t('dashboard_empty_state_desc') }}</p>
       <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
-        <Link
-          href="/invoices/create"
-          class="inline-flex items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors"
-        >
+        <Link href="/invoices/create" class="inline-flex items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90">
           {{ t('dashboard_create_first_invoice') }}
         </Link>
-        <Link
-          v-if="hasExportModule"
-          href="/accounting/export"
-          class="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-background px-4 py-2 text-sm font-medium hover:bg-accent transition-colors"
-        >
+        <Link v-if="hasExportModule" href="/accounting/export" class="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-background px-4 py-2 text-sm font-medium transition-colors hover:bg-accent">
           {{ t('dashboard_export_for_accountant') }}
         </Link>
       </div>
     </div>
 
-    <!-- Expired fiscal year banner — prompt the user to close it -->
-    <div
-      v-if="expiredFiscalYear"
-      class="mb-6 rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 p-4"
-    >
-      <div class="flex items-start justify-between gap-4">
-        <div class="flex items-start gap-3">
-          <Clock class="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
-          <div>
-            <p class="text-sm font-medium text-amber-800 dark:text-amber-200">
-              {{ t('dashboard_fiscal_year_expired_title', { year: expiredFiscalYear.name }) }}
-            </p>
-            <p class="mt-1 text-sm text-amber-700 dark:text-amber-300">
-              {{ t('dashboard_fiscal_year_expired_desc') }}
-            </p>
-          </div>
-        </div>
-        <Link
-          :href="`/accounting/closing?fiscal_year_id=${expiredFiscalYear.id}`"
-          class="shrink-0 inline-flex items-center rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 transition-colors"
-        >
-          {{ t('dashboard_close_year') }}
-        </Link>
-      </div>
+    <TodoPanel :todos="todos" />
+
+    <!-- Tiles -->
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <BreakdownTile
+        :title="t('cash_balance')"
+        :total="cashBalance"
+        :total-class="num(cashBalance) < 0 ? 'text-red-600 dark:text-red-400' : ''"
+        :rows="cashRows"
+      />
+      <template v-if="steering">
+        <BreakdownTile
+          :title="t('dash_tile_income')"
+          :total="steering.income.total"
+          total-class="text-green-700 dark:text-green-400"
+          :rows="incomeRows"
+          :hint="t('dash_tile_income_hint')"
+          @open="open"
+        />
+        <BreakdownTile
+          v-if="steering.expenses"
+          :title="t('dash_tile_expenses')"
+          :total="steering.expenses.total"
+          total-class="text-red-600 dark:text-red-400"
+          :rows="expenseRows"
+          :hint="t('dash_tile_expenses_hint')"
+          @open="open"
+        />
+        <BreakdownTile
+          v-if="result"
+          :title="t('dash_tile_result')"
+          :total="result.profit_before"
+          :total-class="num(result.profit_before) < 0 ? 'text-red-600 dark:text-red-400' : ''"
+          :rows="resultRows"
+          :hint="t('dash_tile_result_hint')"
+          @open="open"
+        />
+      </template>
+      <template v-else>
+        <BreakdownTile :title="t('revenue')" :total="revenue" total-class="text-green-700 dark:text-green-400" />
+        <BreakdownTile :title="t('expenses')" :total="expenses" total-class="text-red-600 dark:text-red-400" />
+        <BreakdownTile :title="t('profit')" :total="profit" :total-class="profit < 0 ? 'text-red-600 dark:text-red-400' : ''" />
+      </template>
     </div>
 
-    <div class="mb-6">
-      <HelpText :title="t('help_dashboard_title')">
-        <p>{{ t('help_dashboard_text') }}</p>
-      </HelpText>
+    <!-- Who earns how much and when -->
+    <div v-if="steering" id="dashboard-detail-people" class="mt-6 scroll-mt-4">
+      <PeopleEarnings :people="steering.people" :result="result" :year="displayYear" @details="(id) => open('person:' + id)" />
     </div>
-
-    <!-- Summary Cards (always visible) -->
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <StatCard
-        v-for="card in summaryCards"
-        :key="card.title"
-        :title="card.title"
-        :value="card.value"
-        :icon="card.icon"
-        :icon-class="card.color"
-        :trend="card.trend"
-      >
-        <dl
-          v-if="card.key === 'cash' && cashBreakdown.length > 1"
-          class="mt-2 space-y-0.5 text-xs text-gray-600 dark:text-gray-300"
-        >
-          <div v-for="row in cashBreakdown" :key="row.code + row.label" class="flex justify-between gap-2">
-            <dt class="truncate" :title="row.label">{{ row.label }}</dt>
-            <dd :class="['shrink-0 tabular-nums', asNumber(row.balance) < 0 ? 'text-red-600 dark:text-red-400' : '']">{{ formatCurrency(row.balance) }}</dd>
-          </div>
-        </dl>
-      </StatCard>
-    </div>
-
-    <!-- Liquidity runway (hidden until there is something to project from) -->
-    <div v-if="contract.liquidityForecast" class="mt-6">
-      <LiquidityRunwayCard :forecast="contract.liquidityForecast" />
-    </div>
-
-    <!-- OCR Receipts — pending validation (shown only when there are pending scans) -->
-    <Card v-if="pendingOcrScans > 0" class="mt-6 border-amber-200 bg-amber-50/50 dark:border-amber-800 dark:bg-amber-950/30">
-      <CardContent class="flex items-center justify-between pt-6">
-        <div>
-          <div class="flex items-center gap-2">
-            <ScanLine class="h-4 w-4 text-amber-600 dark:text-amber-400" />
-            <p class="text-sm font-medium text-amber-800 dark:text-amber-200">{{ t('ocr_pending_widget_title') }}</p>
-          </div>
-          <p class="mt-1 text-lg font-bold text-amber-900 dark:text-amber-100">
-            {{ pendingOcrScans }} {{ t('ocr_pending_widget_description') }}
-          </p>
-        </div>
-        <a href="/expenses/receipt-scans" class="text-sm font-medium text-amber-700 hover:underline dark:text-amber-300">{{ t('view') }}</a>
-      </CardContent>
-    </Card>
-
-    <!-- Action Cards -->
-    <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-      <Card v-if="unpaidInvoices.count > 0" class="border-amber-200 bg-amber-50/50 dark:border-amber-800 dark:bg-amber-950/30">
-        <CardContent class="flex items-center justify-between pt-6">
-          <div>
-            <p class="text-sm font-medium text-amber-800 dark:text-amber-200">{{ t('unpaid_invoice', { count: unpaidInvoices.count }) }}</p>
-            <p class="text-lg font-bold text-amber-900 dark:text-amber-100">{{ formatCurrency(unpaidInvoices.total) }}</p>
-          </div>
-          <a href="/invoices?filter[status]=sent" class="text-sm font-medium text-amber-700 hover:underline dark:text-amber-300">{{ t('view') }}</a>
-        </CardContent>
-      </Card>
-      <Card v-if="pendingExpenses.count > 0" class="border-blue-200 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/30">
-        <CardContent class="flex items-center justify-between pt-6">
-          <div>
-            <p class="text-sm font-medium text-blue-800 dark:text-blue-200">{{ t('pending_expense', { count: pendingExpenses.count }) }}</p>
-            <p class="text-lg font-bold text-blue-900 dark:text-blue-100">{{ formatCurrency(pendingExpenses.total) }}</p>
-          </div>
-          <a href="/expenses?filter[status]=pending" class="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300">{{ t('view') }}</a>
-        </CardContent>
-      </Card>
-
-      <!-- Receivables Aging Alert -->
-      <Card v-if="receivablesAging" class="border-red-200 bg-red-50/50 dark:border-red-800 dark:bg-red-950/30">
-        <CardContent class="pt-6">
-          <div class="flex items-center justify-between">
-            <div>
-              <div class="flex items-center gap-2">
-                <AlertTriangle class="h-4 w-4 text-red-600 dark:text-red-400" />
-                <p class="text-sm font-medium text-red-800 dark:text-red-200">{{ t('overdue_receivables', { count: receivablesAging.overdueCount }) }}</p>
-              </div>
-              <p class="mt-1 text-lg font-bold text-red-900 dark:text-red-100">{{ formatCurrency(receivablesAging.totalOverdue) }}</p>
-              <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-red-700 dark:text-red-300">
-                <span v-if="parseFloat(receivablesAging.brackets['1_30']) > 0">1–30d: {{ formatCurrency(receivablesAging.brackets['1_30']) }}</span>
-                <span v-if="parseFloat(receivablesAging.brackets['31_60']) > 0">31–60d: {{ formatCurrency(receivablesAging.brackets['31_60']) }}</span>
-                <span v-if="parseFloat(receivablesAging.brackets['61_90']) > 0">61–90d: {{ formatCurrency(receivablesAging.brackets['61_90']) }}</span>
-                <span v-if="parseFloat(receivablesAging.brackets['90_plus']) > 0">90d+: {{ formatCurrency(receivablesAging.brackets['90_plus']) }}</span>
-              </div>
-            </div>
-            <a href="/reports/aging" class="text-sm font-medium text-red-700 hover:underline dark:text-red-300">{{ t('view') }}</a>
-          </div>
-        </CardContent>
-      </Card>
-
-      <!-- VAT Liability -->
-      <Card v-if="vatSummary" class="border-purple-200 bg-purple-50/50 dark:border-purple-800 dark:bg-purple-950/30">
-        <CardContent class="flex items-center justify-between pt-6">
-          <div>
-            <div class="flex items-center gap-2">
-              <Receipt class="h-4 w-4 text-purple-600 dark:text-purple-400" />
-              <p class="text-sm font-medium text-purple-800 dark:text-purple-200">{{ t('vat_due_quarter', { quarter: vatSummary.quarterLabel }) }}</p>
-            </div>
-            <p class="mt-1 text-lg font-bold text-purple-900 dark:text-purple-100">{{ formatCurrency(vatSummary.vatPayable) }}</p>
-          </div>
-          <a href="/reports/vat" class="text-sm font-medium text-purple-700 hover:underline dark:text-purple-300">{{ t('view') }}</a>
-        </CardContent>
-      </Card>
-    </div>
-
-    <!-- Budget vs Actual -->
-    <Card v-if="budgetSummary" class="mt-4">
-      <CardHeader>
-        <div class="flex items-center gap-2">
-          <Target class="h-4 w-4 text-gray-500 dark:text-gray-400" />
-          <CardTitle>{{ t('budget_vs_actual') }}</CardTitle>
-        </div>
-        <CardDescription>{{ t('budget_ytd_description', { months: budgetSummary.monthsElapsed }) }}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div class="space-y-4">
-          <!-- Revenue progress -->
-          <div>
-            <div class="mb-1 flex items-center justify-between text-sm">
-              <span class="font-medium text-gray-700 dark:text-gray-300">{{ t('revenue') }}</span>
-              <span class="text-gray-500 dark:text-gray-400">{{ formatCurrency(budgetSummary.actualRevenue) }} / {{ formatCurrency(budgetSummary.proRatedRevenue) }}</span>
-            </div>
-            <div class="h-2.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
-              <div
-                class="h-2.5 rounded-full transition-all"
-                :class="safePercent(budgetSummary.revenueVariance) >= 0 ? 'bg-green-500' : 'bg-amber-500'"
-                :style="{ width: Math.min(100, safePercent(budgetSummary.proRatedRevenue) > 0 ? (safePercent(budgetSummary.actualRevenue) / safePercent(budgetSummary.proRatedRevenue) * 100) : 0) + '%' }"
-              />
-            </div>
-            <p class="mt-0.5 text-xs" :class="safePercent(budgetSummary.revenueVariance) >= 0 ? 'text-green-600 dark:text-green-400' : 'text-amber-600 dark:text-amber-400'">
-              {{ safePercent(budgetSummary.revenueVariance) >= 0 ? '+' : '' }}{{ safePercent(budgetSummary.revenueVariance).toFixed(1) }}% {{ safePercent(budgetSummary.revenueVariance) >= 0 ? t('on_track') : t('behind_target') }}
-            </p>
-          </div>
-          <!-- Expenses progress -->
-          <div>
-            <div class="mb-1 flex items-center justify-between text-sm">
-              <span class="font-medium text-gray-700 dark:text-gray-300">{{ t('expenses') }}</span>
-              <span class="text-gray-500 dark:text-gray-400">{{ formatCurrency(budgetSummary.actualExpenses) }} / {{ formatCurrency(budgetSummary.proRatedExpenses) }}</span>
-            </div>
-            <div class="h-2.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
-              <div
-                class="h-2.5 rounded-full transition-all"
-                :class="safePercent(budgetSummary.expenseVariance) <= 0 ? 'bg-green-500' : 'bg-red-500'"
-                :style="{ width: Math.min(100, safePercent(budgetSummary.proRatedExpenses) > 0 ? (safePercent(budgetSummary.actualExpenses) / safePercent(budgetSummary.proRatedExpenses) * 100) : 0) + '%' }"
-              />
-            </div>
-            <p class="mt-0.5 text-xs" :class="safePercent(budgetSummary.expenseVariance) <= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">
-              {{ safePercent(budgetSummary.expenseVariance) >= 0 ? '+' : '' }}{{ safePercent(budgetSummary.expenseVariance).toFixed(1) }}% {{ safePercent(budgetSummary.expenseVariance) <= 0 ? t('under_budget') : t('over_budget') }}
-            </p>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-
-    <!-- Month by account — the figures the chart aggregates, each one a link
-         into the bookings behind it -->
-    <div class="mt-6">
-      <MonthlyAccountsCard
-        :monthly-accounts="contract.monthlyAccounts"
-        :year="contract.displayYear"
-        :initial-month="contract.displayMonth"
+    <div v-if="steering && detailKind === 'person' && steering.people.length" id="dashboard-detail-person" class="mt-4 scroll-mt-4">
+      <PersonDetail
+        :people="steering.people"
+        :employee-id="detailArg"
+        @select="(id) => open('person:' + id)"
+        @close="closeDetail"
       />
     </div>
 
-    <!-- Chart -->
-    <Card class="mt-6">
-      <CardHeader>
-        <CardTitle>{{ t('revenue_vs_expenses') }}</CardTitle>
-        <CardDescription>{{ t('monthly_comparison') }} {{ contract.displayYear }} — {{ t('click_bar_filter') }}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div class="h-96">
-          <Bar v-if="hasChartData" :data="chartData" :options="chartOptions" />
-          <div v-else class="flex h-full items-center justify-center">
-            <p class="text-sm text-[hsl(var(--muted-foreground))]">{{ t('no_data') }}</p>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+    <!-- Chart and month view -->
+    <div class="mt-6">
+      <RevenueExpenseChart
+        :months="chartMonths"
+        :forecast="steering?.forecast ?? []"
+        :year="displayYear"
+        :current-year="currentYear"
+        :selected="selectedMonth"
+        @select="selectMonth"
+      />
+    </div>
+    <div class="mt-4">
+      <MonthDetail
+        :month="monthShown"
+        :is-selected="selectedMonth !== null"
+        :expected-income="steering?.income?.rows ?? []"
+        :expected-expenses="steering?.expenses?.rows ?? []"
+        @clear="selectMonth(null)"
+      />
+    </div>
 
-    <!-- Recent Transactions -->
-    <Card class="mt-6">
-      <CardHeader>
-        <div class="flex items-center justify-between">
-          <div>
-            <CardTitle>{{ transactionsTitle }}</CardTitle>
-            <CardDescription>{{ selectedMonth ? t('showing_entries_for', { month: intlMonthName(selectedMonth - 1) }) : t('latest_journal_entries') }}</CardDescription>
-          </div>
-          <button
-            v-if="selectedMonth"
-            @click="clearMonthFilter"
-            class="inline-flex items-center gap-1 rounded-md bg-gray-100 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-200 transition-colors dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
-          >
-            <X class="h-3 w-3" />
-            {{ t('clear_filter') }}
-          </button>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <DataTable
-          :columns="transactionColumns"
-          :rows="filteredTransactions"
-          :empty-message="selectedMonth ? t('no_transactions_in_month', { month: intlMonthName(selectedMonth - 1) }) : t('no_transactions_yet')"
-        >
-          <template #cell-amount="{ row }">
-            <span :class="['font-medium', row.type === 'income' ? 'text-green-600 dark:text-green-400' : row.type === 'expense' ? 'text-red-600 dark:text-red-400' : 'text-gray-600 dark:text-gray-400']">
-              <template v-if="row.type === 'income'">+</template>
-              <template v-else-if="row.type === 'expense'">&minus;</template>
-              {{ formatCurrency(row.amount) }}
-            </span>
-          </template>
-        </DataTable>
-      </CardContent>
-    </Card>
+    <!-- Details of the tiles -->
+    <div v-if="steering && detailKind === 'income'" id="dashboard-detail-income" class="mt-6 scroll-mt-4">
+      <ExpectedIncomeDetail :income="steering.income" :kind="detailArg" @close="closeDetail" />
+    </div>
+    <div v-if="steering?.expenses && detailKind === 'expenses'" id="dashboard-detail-expenses" class="mt-6 scroll-mt-4">
+      <ExpectedExpensesDetail :expenses="steering.expenses" :group="detailArg" @close="closeDetail" />
+    </div>
 
     <QuickReceiptButton />
   </AppLayout>

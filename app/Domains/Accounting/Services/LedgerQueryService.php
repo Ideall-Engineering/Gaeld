@@ -269,6 +269,57 @@ class LedgerQueryService
     }
 
     /**
+     * Every revenue and expense line booked in one month, on the basis of the
+     * dashboard chart (posted, structural entries left out), so the lists add
+     * up to the bar the reader clicked. Amounts are natural-signed.
+     *
+     * @return array{revenue: list<array{entry_id: string, date: string, reference: string|null, description: string|null, account_uuid: string, account_code: string, account_name: string, amount: string}>, expenses: list<array{entry_id: string, date: string, reference: string|null, description: string|null, account_uuid: string, account_code: string, account_name: string, amount: string}>}
+     */
+    public function monthLines(string $organizationId, int $year, int $month): array
+    {
+        $from = Carbon::create($year, $month, 1)->startOfMonth();
+
+        $rows = $this->operationalLines($organizationId, $from->toDateString(), $from->copy()->endOfMonth()->toDateString())
+            ->orderBy('journal_entries.date')
+            ->orderBy('journal_entries.reference')
+            ->orderBy('transaction_lines.id')
+            ->get([
+                'transaction_lines.journal_entry_id',
+                'transaction_lines.debit',
+                'transaction_lines.credit',
+                'transaction_lines.description AS line_description',
+                'journal_entries.date',
+                'journal_entries.reference',
+                'journal_entries.description AS entry_description',
+                'accounts.uuid AS account_uuid',
+                'accounts.code AS account_code',
+                'accounts.name AS account_name',
+                'accounts.type AS account_type',
+            ]);
+
+        $lists = ['revenue' => [], 'expenses' => []];
+        foreach ($rows as $row) {
+            $type = AccountType::from((string) $row->account_type);
+            /** @var numeric-string $debit */
+            $debit = (string) $row->debit;
+            /** @var numeric-string $credit */
+            $credit = (string) $row->credit;
+            $lists[$type === AccountType::Revenue ? 'revenue' : 'expenses'][] = [
+                'entry_id' => (string) $row->journal_entry_id,
+                'date' => Carbon::parse($row->date)->toDateString(),
+                'reference' => $row->reference,
+                'description' => $row->line_description ?: $row->entry_description,
+                'account_uuid' => (string) $row->account_uuid,
+                'account_code' => (string) $row->account_code,
+                'account_name' => (string) $row->account_name,
+                'amount' => $this->signedAmount($type, $debit, $credit),
+            ];
+        }
+
+        return $lists;
+    }
+
+    /**
      * One account's movements inside a month, on the same basis as the
      * dashboard's month view: posted entries, structural ones left out — so the
      * total here is the figure the dashboard showed, not a near miss.

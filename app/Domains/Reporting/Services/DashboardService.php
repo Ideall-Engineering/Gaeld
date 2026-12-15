@@ -43,13 +43,48 @@ class DashboardService
     /**
      * @return array<string, mixed>
      */
-    public function metrics(string $organizationId): array
+    public function metrics(string $organizationId, ?int $year = null): array
     {
         return Cache::tags(["org:{$organizationId}:dashboard"])->remember(
-            "dashboard_metrics:v4:{$organizationId}",
+            "dashboard_metrics:v5:{$organizationId}:".($year ?? 'auto'),
             300, // 5 minutes
-            fn () => $this->computeMetrics($organizationId)
+            fn () => $this->computeMetrics($organizationId, $year)
         );
+    }
+
+    /**
+     * Booked revenue and expenses month by month over three years (the one
+     * before, the given one, the one after), so the chart can show any window
+     * of up to a year without asking again. Same ledger basis as the cards.
+     *
+     * @return list<array{key: string, revenue: string, expenses: string}>
+     */
+    public function chartMonths(string $organizationId, int $year): array
+    {
+        $months = [];
+        foreach ([$year - 1, $year, $year + 1] as $y) {
+            $totals = $this->ledgerService->monthlyTotals($organizationId, $y);
+            foreach (range(1, 12) as $m) {
+                $months[] = [
+                    'key' => sprintf('%04d-%02d', $y, $m),
+                    'revenue' => (string) $totals['revenue'][$m],
+                    'expenses' => (string) $totals['expenses'][$m],
+                ];
+            }
+        }
+
+        return $months;
+    }
+
+    /**
+     * Revenue and expense lines of one month, for the month view under the
+     * chart.
+     *
+     * @return array{revenue: list<array<string, string|null>>, expenses: list<array<string, string|null>>}
+     */
+    public function monthLines(string $organizationId, int $year, int $month): array
+    {
+        return $this->ledgerService->monthLines($organizationId, $year, $month);
     }
 
     /**
@@ -73,9 +108,9 @@ class DashboardService
     /**
      * @return array<string, mixed>
      */
-    private function computeMetrics(string $organizationId): array
+    private function computeMetrics(string $organizationId, ?int $year = null): array
     {
-        $year = $this->resolveDisplayYear($organizationId);
+        $year ??= $this->resolveDisplayYear($organizationId);
 
         $totals = $this->ledgerService->periodTotals($organizationId, ...$this->yearBounds($year));
         $totalRevenue = $totals['revenue'];
