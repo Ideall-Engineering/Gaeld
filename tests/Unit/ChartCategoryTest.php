@@ -1,0 +1,37 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Support\ChartCategory;
+use PHPUnit\Framework\TestCase;
+
+class ChartCategoryTest extends TestCase
+{
+    public function test_revenue_is_split_by_account_number(): void
+    {
+        $this->assertSame('jobs', ChartCategory::revenue('3400'));
+        $this->assertSame('jobs', ChartCategory::revenue('3499'));
+        $this->assertSame('material', ChartCategory::revenue('3000'));
+        $this->assertSame('material', ChartCategory::revenue('3200'));
+        $this->assertSame('other', ChartCategory::revenue('3600'));
+        $this->assertSame('other', ChartCategory::revenue('6950'));
+        $this->assertSame('other', ChartCategory::revenue(null));
+    }
+
+    public function test_expenses_are_split_by_account_number_or_source(): void
+    {
+        $this->assertSame('wages', ChartCategory::expense('5000'));
+        $this->assertSame('wages', ChartCategory::expense('5700'));
+        $this->assertSame('rent', ChartCategory::expense('6000'));
+        $this->assertSame('other', ChartCategory::expense('6570'));
+        $this->assertSame('other', ChartCategory::expense('4000'));
+        $this->assertSame('wages', ChartCategory::expense(null, 'salary'));
+        $this->assertSame('wages', ChartCategory::expense('2270', 'social'));
+        $this->assertSame('other', ChartCategory::expense(null, 'recurring'));
+    }
+
+    public function test_zero_has_every_category(): void
+    {
+        $this->assertSame(['wages' => '0.00', 'rent' => '0.00', 'other' => '0.00'], ChartCategory::zero(ChartCategory::EXPENSES));
+    }
+}

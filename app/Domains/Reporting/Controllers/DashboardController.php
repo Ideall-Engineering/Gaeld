@@ -66,6 +66,10 @@ class DashboardController extends Controller
         // only where the projects module is switched on.
         $canSteer = ProjectsModule::enabledFor($org) && $request->user()->can('viewSteering', Project::class);
         $steering = $canSteer ? $steeringService->forYear($orgId, $year) : null;
+        if ($steering !== null) {
+            // The jobs per person belong to the person page.
+            $steering['people'] = array_map(fn (array $person) => Arr::except($person, ['jobs']), $steering['people']);
+        }
 
         return Inertia::render('Dashboard', array_merge(Arr::except($metrics, self::DROPPED), [
             'isEmptyState' => $isEmptyState,
@@ -99,6 +103,35 @@ class DashboardController extends Controller
         return response()->json([
             'month' => $validated['month'],
             ...$dashboardService->monthLines($currentOrg->id(), $year, $month),
+        ]);
+    }
+
+    /**
+     * One person on a page of their own: what they worked on, how much of it
+     * is invoiced and paid, and what they drew as salary or otherwise.
+     */
+    public function person(
+        Request $request,
+        string $employee,
+        DashboardSteeringService $steeringService,
+        CurrentOrganization $currentOrg,
+    ): Response {
+        $this->authorize('viewAny', Account::class);
+        abort_unless(ProjectsModule::enabledFor($currentOrg->get()) && $request->user()->can('viewSteering', Project::class), 403);
+
+        $year = $this->requestedYear($request) ?? (int) now()->year;
+        /** @var list<array<string, mixed>> $people */
+        $people = $steeringService->forYear($currentOrg->id(), $year)['people'];
+        $matches = array_values(array_filter($people, fn (array $p) => (string) $p['employee_id'] === $employee));
+        abort_if($matches === [], 404);
+        $person = $matches[0];
+
+        return Inertia::render('Dashboard/Person', [
+            'year' => $year,
+            'currentYear' => (int) now()->year,
+            'person' => Arr::except($person, ['months']),
+            'people' => array_map(fn (array $p) => ['employee_id' => $p['employee_id'], 'name' => $p['name']], $people),
+            'month' => $request->string('month')->match('/^\d{4}-\d{2}$/')->toString() ?: null,
         ]);
     }
 

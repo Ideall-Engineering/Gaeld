@@ -116,6 +116,7 @@ Route::middleware(['auth', 'verified', 'org', 'org-2fa', 'subscription'])->group
         ->middleware(EnsureOnboardingComplete::class)
         ->name('dashboard');
     Route::get('/dashboard/month', [DashboardController::class, 'month'])->name('dashboard.month');
+    Route::get('/dashboard/people/{employee}', [DashboardController::class, 'person'])->name('dashboard.person');
 
     // Global search
     Route::get('/search', GlobalSearchController::class)->middleware('throttle:60,1')->name('search');
