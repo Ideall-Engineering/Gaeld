@@ -3,6 +3,7 @@
 namespace App\Domains\Reporting\Services;
 
 use App\Domains\Accounting\Constants\AccountCode;
+use App\Domains\Accounting\Models\Account;
 use App\Domains\Accounting\Models\Budget;
 use App\Domains\Accounting\Models\FiscalYear;
 use App\Domains\Accounting\Models\JournalEntry;
@@ -45,7 +46,7 @@ class DashboardService
     public function metrics(string $organizationId): array
     {
         return Cache::tags(["org:{$organizationId}:dashboard"])->remember(
-            "dashboard_metrics:v3:{$organizationId}",
+            "dashboard_metrics:v4:{$organizationId}",
             300, // 5 minutes
             fn () => $this->computeMetrics($organizationId)
         );
@@ -136,49 +137,61 @@ class DashboardService
     // ──────────────────────────────────────────────────────────────
 
     /**
-     * The bank balance and what it is made of: one row per ledger account,
-     * namely the main bank account (1020) plus every account an active bank
-     * account is linked to. Bank accounts sharing a ledger account share a
-     * row, because the ledger cannot tell their money apart. The rows add up
+     * The bank balance and what it is made of: one row per bank account in
+     * the ledger. That is the main bank account (1020), every other active
+     * account in the bank range 1021 to 1029 (e.g. a second bank or Wise),
+     * and any account an active bank account is linked to. The rows add up
      * to the cash balance shown on the card.
      *
      * @return list<array{label: string, code: string, balance: string}>
      */
     private function cashAccounts(string $organizationId): array
     {
-        $bankNames = BankAccount::withoutGlobalScope('organization')
-            ->where('organization_id', $organizationId)
-            ->where('is_active', true)
-            ->whereNotNull('account_id')
-            ->with('ledgerAccount:id,code,name')
-            ->orderBy('name')
-            ->get(['id', 'account_id', 'name'])
-            ->filter(fn (BankAccount $bank): bool => $bank->ledgerAccount !== null)
-            ->groupBy('account_id');
-
         $ledgerAccounts = [];
 
         try {
             $main = $this->ledgerService->resolveAccount($organizationId, AccountCode::BANK_CASH);
             $ledgerAccounts[$main->id] = $main;
         } catch (ModelNotFoundException) {
-            // No main bank account: only linked accounts count.
+            // No main bank account: only the other bank accounts count.
         }
 
-        foreach ($bankNames as $banks) {
-            $account = $banks->first()->ledgerAccount;
+        $bankRange = array_map('strval', range(1021, 1029));
+
+        $others = Account::withoutGlobalScope('organization')
+            ->where('organization_id', $organizationId)
+            ->where('is_active', true)
+            ->whereIn('code', $bankRange)
+            ->get(['id', 'code', 'name']);
+
+        $linked = BankAccount::withoutGlobalScope('organization')
+            ->where('organization_id', $organizationId)
+            ->where('is_active', true)
+            ->whereNotNull('account_id')
+            ->with('ledgerAccount:id,code,name')
+            ->get(['id', 'account_id'])
+            ->pluck('ledgerAccount')
+            ->filter();
+
+        foreach ($others->concat($linked) as $account) {
             $ledgerAccounts[$account->id] ??= $account;
         }
 
         $rows = [];
 
         foreach ($ledgerAccounts as $accountId => $account) {
-            $names = $bankNames->get($accountId)?->pluck('name')->all() ?? [];
+            $balance = $this->ledgerService->accountBalance($accountId);
+
+            // An empty extra account adds nothing to the total and would only
+            // clutter the card.
+            if ($account->code !== AccountCode::BANK_CASH && Money::isZero($balance)) {
+                continue;
+            }
 
             $rows[] = [
-                'label' => $names !== [] ? implode(' / ', $names) : (string) $account->name,
+                'label' => (string) $account->name,
                 'code' => (string) $account->code,
-                'balance' => $this->ledgerService->accountBalance($accountId),
+                'balance' => $balance,
             ];
         }
 

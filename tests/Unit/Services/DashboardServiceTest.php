@@ -190,26 +190,31 @@ class DashboardServiceTest extends TestCase
 
         $organization = Organization::factory()->create();
         $orgId = (string) $organization->id;
-        $main = Account::factory()->for($organization)->create(['code' => '1020', 'name' => 'Bank']);
-        $second = Account::factory()->for($organization)->create(['code' => '1021', 'name' => 'Bank EUR']);
-        $unused = Account::factory()->for($organization)->create(['code' => '1022', 'name' => 'Sparkonto']);
+        $main = Account::factory()->for($organization)->create(['code' => '1020', 'name' => 'Hausbank']);
+        $online = Account::factory()->for($organization)->create(['code' => '1022', 'name' => 'Onlinebank']);
+        Account::factory()->for($organization)->create(['code' => '1021', 'name' => 'Alt', 'is_active' => false]);
+        $linked = Account::factory()->for($organization)->create(['code' => '1060', 'name' => 'Sparkonto']);
+        $unlinked = Account::factory()->for($organization)->create(['code' => '1061', 'name' => 'Depot']);
 
+        // Linked to 1020 as well: must not count 1020 twice.
         BankAccount::factory()->for($organization)->create(['name' => 'Hausbank', 'account_id' => $main->id]);
-        BankAccount::factory()->for($organization)->create(['name' => 'Onlinebank', 'account_id' => $second->id]);
-        BankAccount::factory()->for($organization)->create(['name' => 'Alt', 'account_id' => $unused->id, 'is_active' => false]);
+        BankAccount::factory()->for($organization)->create(['name' => 'Sparen', 'account_id' => $linked->id]);
+        BankAccount::factory()->for($organization)->create(['name' => 'Depot', 'account_id' => $unlinked->id, 'is_active' => false]);
 
         $ledgerService = Mockery::mock(LedgerQueryService::class);
         $this->stubQuietLedger($ledgerService);
         $ledgerService->shouldReceive('resolveAccount')->once()->with($orgId, '1020')->andReturn($main);
         $ledgerService->shouldReceive('accountBalance')->once()->with($main->id)->andReturn('1000.00');
-        $ledgerService->shouldReceive('accountBalance')->once()->with($second->id)->andReturn('250.50');
+        $ledgerService->shouldReceive('accountBalance')->once()->with($online->id)->andReturn('250.50');
+        $ledgerService->shouldReceive('accountBalance')->once()->with($linked->id)->andReturn('100.00');
 
         $metrics = $this->quietService($ledgerService)->metrics($orgId);
 
-        $this->assertSame('1250.50', $metrics['cashBalance']);
+        $this->assertSame('1350.50', $metrics['cashBalance']);
         $this->assertSame([
             ['label' => 'Hausbank', 'code' => '1020', 'balance' => '1000.00'],
-            ['label' => 'Onlinebank', 'code' => '1021', 'balance' => '250.50'],
+            ['label' => 'Onlinebank', 'code' => '1022', 'balance' => '250.50'],
+            ['label' => 'Sparkonto', 'code' => '1060', 'balance' => '100.00'],
         ], $metrics['cashAccounts']);
     }
 
