@@ -8,6 +8,7 @@ use App\Domains\Accounting\Models\FiscalYear;
 use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Accounting\Services\LedgerQueryService;
 use App\Domains\Accounting\Services\VatReportService;
+use App\Domains\Banking\Models\BankAccount;
 use App\Domains\Expenses\Models\Expense;
 use App\Domains\Expenses\Models\ReceiptScan;
 use App\Domains\Expenses\Services\ExpenseService;
@@ -44,7 +45,7 @@ class DashboardService
     public function metrics(string $organizationId): array
     {
         return Cache::tags(["org:{$organizationId}:dashboard"])->remember(
-            "dashboard_metrics:v2:{$organizationId}",
+            "dashboard_metrics:v3:{$organizationId}",
             300, // 5 minutes
             fn () => $this->computeMetrics($organizationId)
         );
@@ -78,7 +79,12 @@ class DashboardService
         $totals = $this->ledgerService->periodTotals($organizationId, ...$this->yearBounds($year));
         $totalRevenue = $totals['revenue'];
         $totalExpenses = $totals['expenses'];
-        $cashBalance = $this->cashBalance($organizationId);
+        $cashAccounts = $this->cashAccounts($organizationId);
+        $cashBalance = array_reduce(
+            $cashAccounts,
+            fn (string $sum, array $row): string => Money::add($sum, $row['balance']),
+            '0.00',
+        );
 
         $unpaidInvoices = $this->invoiceQuery->unpaidSummary($organizationId);
 
@@ -98,6 +104,7 @@ class DashboardService
             'revenue' => $totalRevenue,
             'expenses' => $totalExpenses,
             'cashBalance' => $cashBalance,
+            'cashAccounts' => $cashAccounts,
             'unpaidInvoices' => [
                 'count' => $unpaidInvoices->count,
                 'total' => $unpaidInvoices->total,
@@ -128,15 +135,56 @@ class DashboardService
     //  Component Metrics
     // ──────────────────────────────────────────────────────────────
 
-    private function cashBalance(string $organizationId): string
+    /**
+     * The bank balance and what it is made of: one row per ledger account,
+     * namely the main bank account (1020) plus every account an active bank
+     * account is linked to. Bank accounts sharing a ledger account share a
+     * row, because the ledger cannot tell their money apart. The rows add up
+     * to the cash balance shown on the card.
+     *
+     * @return list<array{label: string, code: string, balance: string}>
+     */
+    private function cashAccounts(string $organizationId): array
     {
+        $bankNames = BankAccount::withoutGlobalScope('organization')
+            ->where('organization_id', $organizationId)
+            ->where('is_active', true)
+            ->whereNotNull('account_id')
+            ->with('ledgerAccount:id,code,name')
+            ->orderBy('name')
+            ->get(['id', 'account_id', 'name'])
+            ->filter(fn (BankAccount $bank): bool => $bank->ledgerAccount !== null)
+            ->groupBy('account_id');
+
+        $ledgerAccounts = [];
+
         try {
-            $bankAccount = $this->ledgerService->resolveAccount($organizationId, AccountCode::BANK_CASH);
+            $main = $this->ledgerService->resolveAccount($organizationId, AccountCode::BANK_CASH);
+            $ledgerAccounts[$main->id] = $main;
         } catch (ModelNotFoundException) {
-            return '0.00';
+            // No main bank account: only linked accounts count.
         }
 
-        return $this->ledgerService->accountBalance($bankAccount->id);
+        foreach ($bankNames as $banks) {
+            $account = $banks->first()->ledgerAccount;
+            $ledgerAccounts[$account->id] ??= $account;
+        }
+
+        $rows = [];
+
+        foreach ($ledgerAccounts as $accountId => $account) {
+            $names = $bankNames->get($accountId)?->pluck('name')->all() ?? [];
+
+            $rows[] = [
+                'label' => $names !== [] ? implode(' / ', $names) : (string) $account->name,
+                'code' => (string) $account->code,
+                'balance' => $this->ledgerService->accountBalance($accountId),
+            ];
+        }
+
+        usort($rows, fn (array $a, array $b): int => strcmp($a['code'], $b['code']));
+
+        return $rows;
     }
 
     /**

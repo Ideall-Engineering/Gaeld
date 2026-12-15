@@ -7,8 +7,10 @@ use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Accounting\Models\TransactionLine;
 use App\Domains\Accounting\Services\LedgerQueryService;
 use App\Domains\Accounting\Services\VatReportService;
+use App\Domains\Banking\Models\BankAccount;
 use App\Domains\Expenses\Services\ExpenseService;
 use App\Domains\Invoicing\Queries\InvoiceReportingQuery;
+use App\Domains\Organizations\Models\Organization;
 use App\Domains\Reporting\Services\AgingReportService;
 use App\Domains\Reporting\Services\DashboardService;
 use App\Support\DTOs\SummaryResult;
@@ -180,6 +182,84 @@ class DashboardServiceTest extends TestCase
 
         $this->assertSame('0.00', $metrics['cashBalance']);
         $this->assertTrue($metrics['recentTransactions']->isEmpty());
+    }
+
+    public function test_cash_balance_is_split_by_bank_account(): void
+    {
+        Carbon::setTestNow('2026-03-20 12:00:00');
+
+        $organization = Organization::factory()->create();
+        $orgId = (string) $organization->id;
+        $main = Account::factory()->for($organization)->create(['code' => '1020', 'name' => 'Bank']);
+        $second = Account::factory()->for($organization)->create(['code' => '1021', 'name' => 'Bank EUR']);
+        $unused = Account::factory()->for($organization)->create(['code' => '1022', 'name' => 'Sparkonto']);
+
+        BankAccount::factory()->for($organization)->create(['name' => 'Hausbank', 'account_id' => $main->id]);
+        BankAccount::factory()->for($organization)->create(['name' => 'Onlinebank', 'account_id' => $second->id]);
+        BankAccount::factory()->for($organization)->create(['name' => 'Alt', 'account_id' => $unused->id, 'is_active' => false]);
+
+        $ledgerService = Mockery::mock(LedgerQueryService::class);
+        $this->stubQuietLedger($ledgerService);
+        $ledgerService->shouldReceive('resolveAccount')->once()->with($orgId, '1020')->andReturn($main);
+        $ledgerService->shouldReceive('accountBalance')->once()->with($main->id)->andReturn('1000.00');
+        $ledgerService->shouldReceive('accountBalance')->once()->with($second->id)->andReturn('250.50');
+
+        $metrics = $this->quietService($ledgerService)->metrics($orgId);
+
+        $this->assertSame('1250.50', $metrics['cashBalance']);
+        $this->assertSame([
+            ['label' => 'Hausbank', 'code' => '1020', 'balance' => '1000.00'],
+            ['label' => 'Onlinebank', 'code' => '1021', 'balance' => '250.50'],
+        ], $metrics['cashAccounts']);
+    }
+
+    private function stubQuietLedger(Mockery\MockInterface $ledgerService): void
+    {
+        $ledgerService->shouldReceive('periodTotals')->andReturn(['revenue' => '0.00', 'expenses' => '0.00']);
+        $ledgerService->shouldReceive('hasOperationalActivityInYear')->andReturn(false);
+        $ledgerService->shouldReceive('latestOperationalEntryDate')->andReturn(null);
+        $ledgerService->shouldReceive('recentEntries')->andReturn(collect());
+        $ledgerService->shouldReceive('monthlyTotals')->andReturn([
+            'revenue' => $this->monthSeries([]),
+            'expenses' => $this->monthSeries([]),
+        ]);
+        $ledgerService->shouldReceive('monthlyTotalsByAccount')->andReturn([
+            'revenue' => $this->monthSeries([], []),
+            'expenses' => $this->monthSeries([], []),
+        ]);
+        $ledgerService->shouldReceive('monthlyAccountTotals')->andReturn([
+            'revenue' => $this->monthSeries([], []),
+            'expenses' => $this->monthSeries([], []),
+        ]);
+    }
+
+    private function quietService(Mockery\MockInterface $ledgerService): DashboardService
+    {
+        $invoiceService = Mockery::mock(InvoiceReportingQuery::class);
+        $invoiceService->shouldReceive('unpaidSummary')->andReturn(new SummaryResult(0, '0.00'));
+        $invoiceService->shouldReceive('sentOrOverdueDueInYear')->andReturn(collect());
+
+        $expenseService = Mockery::mock(ExpenseService::class);
+        $expenseService->shouldReceive('pendingSummary')->andReturn(new SummaryResult(0, '0.00'));
+
+        $vatReportService = Mockery::mock(VatReportService::class);
+        $vatReportService->shouldReceive('generate')->andReturn([
+            'total_revenue' => '0.00',
+            'input_vat' => '0.00',
+            'vat_payable' => '0.00',
+        ]);
+
+        $agingReportService = Mockery::mock(AgingReportService::class);
+        $agingReportService->shouldReceive('generate')->andReturn([
+            'brackets' => [
+                '1_30' => ['total' => '0.00', 'items' => []],
+                '31_60' => ['total' => '0.00', 'items' => []],
+                '61_90' => ['total' => '0.00', 'items' => []],
+                '90_plus' => ['total' => '0.00', 'items' => []],
+            ],
+        ]);
+
+        return new DashboardService($ledgerService, $invoiceService, $expenseService, $vatReportService, $agingReportService);
     }
 
     /**
