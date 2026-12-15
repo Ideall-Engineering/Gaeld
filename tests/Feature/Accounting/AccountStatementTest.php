@@ -93,17 +93,16 @@ class AccountStatementTest extends TestCase
         $this->assertCount(1, $statement['lines']);
     }
 
-    public function test_the_dashboard_carries_the_month_view(): void
+    public function test_the_dashboard_month_view_lists_the_lines(): void
     {
         $this->postCost('2026-09-05', '1200.00', '5000');
 
-        $this->actAsOrg()->get('/dashboard')
+        $this->actAsOrg()->getJson('/dashboard/month?month=2026-09')
             ->assertOk()
-            ->assertInertia(fn ($page) => $page
-                ->where('displayMonth', 9)
-                ->where('monthlyAccounts.expenses.9.0.code', '5000')
-                ->where('monthlyAccounts.expenses.9.0.amount', '1200.00')
-                ->etc());
+            ->assertJsonPath('month', '2026-09')
+            ->assertJsonPath('expenses.0.account_code', '5000')
+            ->assertJsonPath('expenses.0.amount', '1200.00')
+            ->assertJsonCount(0, 'revenue');
     }
 
     public function test_the_statement_page_renders_for_a_month(): void

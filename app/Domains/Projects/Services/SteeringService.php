@@ -500,6 +500,92 @@ class SteeringService
     }
 
     /**
+     * What each person earns month by month (dashboard): booked is what came
+     * in, by the day of the payment, on invoices tied to a job, net of VAT and
+     * shared by the job's key. Expected is what open invoices still owe, by
+     * their due day, and the rest of counted jobs not invoiced yet, by their
+     * planned day. Anything already late counts in the running month.
+     *
+     * @param  list<array<string, mixed>>  $openPayments  open_payments of forYear()
+     * @param  list<array<string, mixed>>  $openInvoices  open_invoices of forYear()
+     * @return array<string, array{booked: array<int, string>, expected: array<int, string>}>
+     */
+    public function monthsByPerson(string $organizationId, int $year, array $openPayments, array $openInvoices, ?Carbon $today = null): array
+    {
+        $today = ($today ?? now())->copy()->startOfDay();
+        $projects = Project::withoutGlobalScopes()->where('organization_id', $organizationId)->get();
+        $byId = $projects->keyBy('id');
+        $shares = ProjectShare::withoutGlobalScopes()->where('organization_id', $organizationId)->get()->groupBy('cost_center_id');
+
+        /** @var array<string, array<string, array<int, string>>> $months kind => employee id => month => amount */
+        $months = ['booked' => [], 'expected' => []];
+        $add = function (string $kind, int $month, ?int $jobId, string $amount) use (&$months, $byId, $shares): void {
+            $job = $jobId !== null ? $byId->get($jobId) : null;
+            if ($job === null || ! Money::isPositive($amount)) {
+                return;
+            }
+            $key = $this->keyFor($job, $byId, $shares);
+            if ($key === []) {
+                return;
+            }
+            foreach ($this->split($amount, $key) as $employeeId => $part) {
+                $months[$kind][$employeeId][$month] = Money::add($months[$kind][$employeeId][$month] ?? '0.00', $part);
+            }
+        };
+
+        $payments = DB::table('invoice_payments')
+            ->join('invoices', 'invoices.id', '=', 'invoice_payments.invoice_id')
+            ->join('invoice_projects', 'invoice_projects.invoice_id', '=', 'invoices.id')
+            ->where('invoice_payments.organization_id', $organizationId)
+            ->whereNull('invoices.deleted_at')
+            ->where('invoices.type', InvoiceType::Invoice->value)
+            ->whereBetween('invoice_payments.payment_date', ["{$year}-01-01", "{$year}-12-31"])
+            ->get(['invoice_payments.amount', 'invoice_payments.payment_date', 'invoices.total', 'invoices.subtotal', 'invoice_projects.cost_center_id']);
+        foreach ($payments as $payment) {
+            $amount = (string) $payment->amount;
+            $total = (string) $payment->total;
+            $net = Money::isPositive($total)
+                ? Money::round(bcdiv(bcmul(Money::of($amount), Money::of((string) $payment->subtotal), 8), Money::of($total), 8))
+                : $amount;
+            $add('booked', (int) Carbon::parse($payment->payment_date)->month, (int) $payment->cost_center_id, $net);
+        }
+
+        $slot = function (?string $date) use ($year, $today): ?int {
+            $day = $date !== null ? Carbon::parse($date) : Carbon::create($year, 12, 1);
+            if ($day->lessThan($today->copy()->startOfMonth())) {
+                $day = $today;
+            }
+
+            return (int) $day->year === $year ? (int) $day->month : null;
+        };
+        foreach ($openInvoices as $invoice) {
+            $month = $slot($invoice['due_date'] ?? null);
+            if ($month !== null) {
+                $add('expected', $month, $invoice['job_id'] ?? null, (string) $invoice['net']);
+            }
+        }
+        foreach ($openPayments as $payment) {
+            $month = $slot($payment['sort'] ?? null);
+            if ($month !== null) {
+                $add('expected', $month, (int) $payment['id'], (string) $payment['expected']);
+            }
+        }
+
+        $out = [];
+        foreach (array_unique([...array_keys($months['booked']), ...array_keys($months['expected'])]) as $employeeId) {
+            $booked = [];
+            $expected = [];
+            foreach (range(1, 12) as $month) {
+                $booked[$month] = $months['booked'][$employeeId][$month] ?? '0.00';
+                $expected[$month] = $months['expected'][$employeeId][$month] ?? '0.00';
+            }
+            $out[(string) $employeeId] = ['booked' => $booked, 'expected' => $expected];
+        }
+
+        return $out;
+    }
+
+    /**
      * The percentage contributions a bonus of each person carries, by
      * employer and employee: the organization's rates with the person's own
      * of the same code instead. The pension stays out, a fixed amount or a
