@@ -43,6 +43,7 @@ class PayrollRunController extends Controller
             'employees' => $employees,
             'fiscalYears' => $fiscalYears,
             'defaultPayday' => $currentOrg->get()->payroll_payday,
+            'autoRun' => (bool) $currentOrg->get()->payroll_auto_run,
             'withholdingTaxEnabled' => FeatureFlag::enabledForOrg('withholding_tax', $currentOrg->get()),
         ]);
     }
@@ -120,5 +121,26 @@ class PayrollRunController extends Controller
 
         return redirect()->route('payroll.salarySlips.index')
             ->with('success', __('app.payroll_run_completed', ['count' => $slips->count()]));
+    }
+
+    /**
+     * Switch the automatic monthly payroll run on or off.
+     *
+     * Switching it on does nothing right away; the nightly run drafts and
+     * posts (gaeld:payroll-auto-run). Switching it off keeps the drafts there are.
+     */
+    public function auto(Request $request, CurrentOrganization $currentOrg): JsonResponse
+    {
+        $this->ensurePayrollWritable($currentOrg->get());
+        $this->authorize('create', Employee::class);
+
+        $validated = $request->validate([
+            'enabled' => ['required', 'boolean'],
+        ]);
+
+        $organization = $currentOrg->get();
+        $organization->forceFill(['payroll_auto_run' => (bool) $validated['enabled']])->save();
+
+        return response()->json(['enabled' => (bool) $organization->payroll_auto_run]);
     }
 }

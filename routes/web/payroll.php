@@ -33,4 +33,5 @@ Route::middleware('feature:payroll')->group(function () {
     Route::get('/payroll/run', [PayrollRunController::class, 'index'])->name('payroll.run');
     Route::post('/payroll/run/preview', [PayrollRunController::class, 'preview'])->name('payroll.run.preview');
     Route::post('/payroll/run', [PayrollRunController::class, 'generate'])->name('payroll.run.generate');
+    Route::post('/payroll/run/auto', [PayrollRunController::class, 'auto'])->name('payroll.run.auto');
 });

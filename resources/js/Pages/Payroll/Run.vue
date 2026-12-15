@@ -22,7 +22,37 @@ const props = defineProps({
   fiscalYears: { type: Array, default: () => [] },
   defaultPayday: { type: [Number, String], default: null },
   withholdingTaxEnabled: { type: Boolean, default: false },
+  autoRun: { type: Boolean, default: false },
 })
+
+// Drafts the month's slips on the 1st and posts them on the payday.
+const autoRun = ref(props.autoRun)
+const autoRunSaving = ref(false)
+
+async function toggleAutoRun() {
+  autoRunSaving.value = true
+  errorMessage.value = ''
+
+  try {
+    const response = await fetch('/payroll/run/auto', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content ?? '',
+      },
+      body: JSON.stringify({ enabled: autoRun.value }),
+    })
+
+    if (!response.ok) throw new Error()
+    autoRun.value = (await response.json()).enabled
+  } catch {
+    autoRun.value = !autoRun.value
+    errorMessage.value = t('payroll_auto_run_failed')
+  } finally {
+    autoRunSaving.value = false
+  }
+}
 
 // Step state: 1=Select, 2=Preview, 3=Generate, 4=Post
 const step = ref(1)
@@ -316,6 +346,20 @@ async function postSlips() {
     <p v-if="errorMessage" class="mb-4 text-sm text-[hsl(var(--destructive))]">{{ errorMessage }}</p>
 
     <ClosedYearBanner v-if="isYearClosed" :year="closedYear" />
+
+    <label class="mb-6 flex cursor-pointer items-start gap-3 rounded-lg border border-[hsl(var(--border))] p-3">
+      <input
+        v-model="autoRun"
+        type="checkbox"
+        :disabled="autoRunSaving"
+        class="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]"
+        @change="toggleAutoRun"
+      />
+      <span>
+        <span class="block text-sm font-medium">{{ t('payroll_auto_run') }}</span>
+        <span class="block text-xs text-[hsl(var(--muted-foreground))]">{{ t('payroll_auto_run_hint') }}</span>
+      </span>
+    </label>
 
     <!-- Step indicator -->
     <nav class="mb-8">
