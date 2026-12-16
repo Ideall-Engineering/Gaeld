@@ -8,7 +8,8 @@ namespace App\Support;
  *
  * Revenue: services and jobs (34xx), material and resale (30xx to 33xx),
  * everything else. Expenses: wages and social costs (5xxx), rent and
- * premises (60xx), everything else.
+ * ancillary costs (6000 to 6019), everything else. The rest of 60xx holds
+ * operating costs such as software and fees, so it is not rent.
  */
 final class ChartCategory
 {
@@ -46,7 +47,7 @@ final class ChartCategory
             return 'wages';
         }
 
-        if (str_starts_with($code, '60')) {
+        if (preg_match('/^60[01]/', $code) === 1) {
             return 'rent';
         }
 
