@@ -11,6 +11,7 @@ import { useTheme } from '@/lib/useTheme'
 import { intlLocale } from '@/lib/utils'
 import { Bar } from 'vue-chartjs'
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Tooltip, Legend } from 'chart.js'
+import { chartCategories } from '@/Components/Dashboard/chartCategories'
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend)
 
@@ -77,16 +78,7 @@ const available = computed(() => {
 })
 
 // The categories each bar is stacked by; a click in the legend hides one.
-const categories = [
-  { key: 'jobs', side: 'revenue', color: '#166534', light: 'rgba(22,101,52,0.18)' },
-  { key: 'material', side: 'revenue', color: '#22c55e', light: 'rgba(34,197,94,0.18)' },
-  { key: 'other', side: 'revenue', color: '#86efac', light: 'rgba(134,239,172,0.25)' },
-  { key: 'wages', side: 'expenses', color: '#991b1b', light: 'rgba(153,27,27,0.18)' },
-  { key: 'rent', side: 'expenses', color: '#ea580c', light: 'rgba(234,88,12,0.18)' },
-  { key: 'it', side: 'expenses', color: '#7c3aed', light: 'rgba(124,58,237,0.18)' },
-  { key: 'office', side: 'expenses', color: '#ca8a04', light: 'rgba(202,138,4,0.18)' },
-  { key: 'other', side: 'expenses', color: '#f87171', light: 'rgba(248,113,113,0.22)' },
-]
+const categories = chartCategories
 const hidden = ref(new Set())
 function id(c) {
   return `${c.side}:${c.key}`
