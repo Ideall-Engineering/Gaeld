@@ -66,6 +66,7 @@ class Organization extends Model
     protected $fillable = [
         'payroll_salary_account_code',
         'payroll_reimbursement_account_code',
+        'invoice_revenue_account_code',
         'payroll_payday',
         'payroll_auto_run',
         'payroll_auto_run_period',

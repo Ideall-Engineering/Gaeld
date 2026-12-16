@@ -59,6 +59,7 @@ class OrganizationSettingsController extends Controller
             'hasLogo' => $organization->logo_path && Storage::disk('local')->exists($organization->logo_path),
             'expenseCategories' => ExpenseCategoryQuery::all(),
             'expenseAccounts' => AccountQuery::forSelect(AccountType::Expense),
+            'revenueAccounts' => AccountQuery::forSelect(AccountType::Revenue),
             'catalogItems' => InvoiceCatalogItemQuery::all(),
             'vatRates' => VatRateQuery::active(),
             'modules' => OrganizationModule::values(),

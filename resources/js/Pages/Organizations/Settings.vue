@@ -23,6 +23,7 @@ const props = defineProps({
   hasLogo: Boolean,
   expenseCategories: { type: Array, default: () => [] },
   expenseAccounts: { type: Array, default: () => [] },
+  revenueAccounts: { type: Array, default: () => [] },
   catalogItems: { type: Array, default: () => [] },
   vatRates: { type: Array, default: () => [] },
   modules: { type: Array, default: () => [] },
@@ -148,7 +149,16 @@ const invoiceForm = useForm({
   invoice_header_text: props.organization.invoice_header_text || '',
   invoice_footer_text: props.organization.invoice_footer_text || '',
   default_invoice_notes: props.organization.default_invoice_notes || '',
+  invoice_revenue_account_code: props.organization.invoice_revenue_account_code || '',
 })
+
+const revenueAccountOptions = computed(() => [
+  { value: '', label: t('settings_invoice_revenue_account_default') },
+  ...props.revenueAccounts.map(account => ({
+    value: String(account.code),
+    label: `${account.code} — ${account.display_name ?? account.name}`,
+  })),
+])
 
 function submitInvoice() {
   invoiceForm.put('/settings/invoice', { preserveScroll: true })
@@ -677,6 +687,17 @@ const businessTypeOptions = [
                 :placeholder="t('settings_default_invoice_notes_placeholder')"
                 :error="invoiceForm.errors.default_invoice_notes"
               />
+
+              <div>
+                <FormSelect
+                  id="invoice_revenue_account_code"
+                  v-model="invoiceForm.invoice_revenue_account_code"
+                  :label="t('settings_invoice_revenue_account')"
+                  :options="revenueAccountOptions"
+                  :error="invoiceForm.errors.invoice_revenue_account_code"
+                />
+                <p class="mt-1 text-xs text-[hsl(var(--muted-foreground))]">{{ t('settings_invoice_revenue_account_hint') }}</p>
+              </div>
 
               <div class="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.3)] p-3 text-sm">
                 <p class="font-medium">{{ t('qr_iban_moved_title') }}</p>

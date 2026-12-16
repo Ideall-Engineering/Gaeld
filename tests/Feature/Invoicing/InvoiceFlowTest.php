@@ -396,6 +396,41 @@ class InvoiceFlowTest extends TestCase
         $this->assertNotNull($payment->journal_entry_id);
     }
 
+    public function test_invoice_posts_to_the_revenue_account_the_organization_chose(): void
+    {
+        $services = Account::create([
+            'organization_id' => $this->org->id,
+            'code' => '3100',
+            'name' => 'Services',
+            'type' => AccountType::Revenue->value,
+        ]);
+        $this->org->update(['invoice_revenue_account_code' => '3100']);
+
+        $invoice = app(FinalizeInvoiceAction::class)->execute($this->createInvoice());
+
+        $lines = $invoice->journalEntry->lines;
+        $default = Account::where('organization_id', $this->org->id)->where('code', '3000')->first();
+        $this->assertSame(0, $lines->where('account_id', $default->id)->count());
+        $this->assertSame('1500.00', Money::round((string) $lines->firstWhere('account_id', $services->id)?->credit));
+    }
+
+    public function test_invoice_revenue_account_setting_accepts_only_revenue_accounts(): void
+    {
+        Account::create([
+            'organization_id' => $this->org->id,
+            'code' => '3100',
+            'name' => 'Services',
+            'type' => AccountType::Revenue->value,
+        ]);
+
+        $this->actAsOrg()->put('/settings/invoice', ['invoice_revenue_account_code' => '1020'])
+            ->assertSessionHasErrors('invoice_revenue_account_code');
+
+        $this->actAsOrg()->put('/settings/invoice', ['invoice_revenue_account_code' => '3100'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('3100', $this->org->fresh()->invoice_revenue_account_code);
+    }
+
     public function test_payment_date_can_be_corrected_with_a_traceable_ledger_reversal(): void
     {
         $invoice = $this->createInvoice(['number' => 'INV-2026-DATE']);
