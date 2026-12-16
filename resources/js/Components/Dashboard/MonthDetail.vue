@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import Card from '@/Components/UI/Card.vue'
+import CategorySelect from '@/Components/Dashboard/CategorySelect.vue'
 import CardHeader from '@/Components/UI/CardHeader.vue'
 import CardTitle from '@/Components/UI/CardTitle.vue'
 import CardDescription from '@/Components/UI/CardDescription.vue'
@@ -67,12 +68,6 @@ const categoryId = (side, key) => `${side}:${key}`
 // No category chosen means all of them.
 const chosen = ref(new Set())
 const search = ref('')
-function toggleCategory(c) {
-  const next = new Set(chosen.value)
-  const key = categoryId(c.side, c.key)
-  next.has(key) ? next.delete(key) : next.add(key)
-  chosen.value = next
-}
 const filtering = computed(() => chosen.value.size > 0 || search.value.trim() !== '')
 
 function matches(side, row, texts) {
@@ -116,24 +111,14 @@ const lists = computed(() => [
           <X class="h-3 w-3" />{{ t('clear_filter') }}
         </button>
       </div>
-      <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-        <template v-for="(c, i) in categories" :key="categoryId(c.side, c.key)">
-          <span v-if="i > 0 && c.side !== categories[i - 1].side" class="mx-1 h-4 w-px bg-[hsl(var(--border))]" aria-hidden="true" />
-          <button
-            type="button"
-            :aria-pressed="chosen.has(categoryId(c.side, c.key))"
-            :class="['rounded-full border px-2 py-0.5', chosen.has(categoryId(c.side, c.key))
-              ? 'border-transparent bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]'
-              : 'border-[hsl(var(--border))] hover:bg-[hsl(var(--muted))]']"
-            @click="toggleCategory(c)"
-          >{{ t(`dash_cat_${c.side}_${c.key}`) }}</button>
-        </template>
+      <div class="mt-2 flex flex-wrap items-start gap-2 text-xs">
+        <CategorySelect v-model="chosen" :categories="categories" />
         <input
           v-model="search"
           type="search"
           :placeholder="t('dash_month_search')"
           :aria-label="t('dash_month_search')"
-          class="ml-auto w-56 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-1 text-xs"
+          class="w-56 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-1 text-xs"
         >
       </div>
       <div v-if="state === 'ready'" class="mt-2 flex flex-wrap gap-4 text-sm">

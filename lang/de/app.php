@@ -3774,6 +3774,7 @@ return [
     'dash_month_current' => 'Laufender Monat. Im Diagramm einen anderen Monat wählen.',
     'dash_month_selected' => 'Im Diagramm gewählter Monat.',
     'dash_month_search' => 'Name, Beschreibung oder Konto',
+    'dash_month_categories' => 'Kategorien',
     'dash_load_error' => 'Konnte nicht geladen werden.',
     'dash_income_detail_title' => 'Noch erwartete Einnahmen: Detail',
     'dash_income_detail_desc' => 'Netto ohne MWST. Unsichere Posten gestrichelt, nicht im Total.',
