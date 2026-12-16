@@ -132,6 +132,13 @@ class LedgerQueryService
     public const STRUCTURAL_ENTRY_TYPES = ['year_end_closing', 'historical_summary'];
 
     /**
+     * The date the dashboard chart places a line by: a reversal takes the date
+     * of the entry it reverses. A correction's replacement keeps its own date,
+     * which the person correcting chose on purpose.
+     */
+    private const CHART_DATE = 'COALESCE(reversed_entries.date, journal_entries.date)';
+
+    /**
      * Opening entries the year-end closing posts restate balances whose
      * history stays in the ledger. Balances summed over that history leave
      * them out, or every year-end would count the balance sheet twice.
@@ -188,10 +195,10 @@ class LedgerQueryService
             $cacheKey,
             now()->addMinutes(30),
             function () use ($organizationId, $year) {
-                $rows = $this->operationalLines($organizationId, "{$year}-01-01", "{$year}-12-31")
+                $rows = $this->chartLines($organizationId, "{$year}-01-01", "{$year}-12-31")
                     ->groupBy('accounts.type')
-                    ->groupByRaw('EXTRACT(MONTH FROM journal_entries.date)')
-                    ->selectRaw('accounts.type AS account_type, EXTRACT(MONTH FROM journal_entries.date) AS month, COALESCE(SUM(transaction_lines.debit), 0) AS total_debit, COALESCE(SUM(transaction_lines.credit), 0) AS total_credit')
+                    ->groupByRaw('EXTRACT(MONTH FROM '.self::CHART_DATE.')')
+                    ->selectRaw('accounts.type AS account_type, EXTRACT(MONTH FROM '.self::CHART_DATE.') AS month, COALESCE(SUM(transaction_lines.debit), 0) AS total_debit, COALESCE(SUM(transaction_lines.credit), 0) AS total_credit')
                     ->get()
                     ->groupBy(fn ($row) => (int) $row->month);
 
@@ -229,10 +236,10 @@ class LedgerQueryService
             $cacheKey,
             now()->addMinutes(30),
             function () use ($organizationId, $year) {
-                $rows = $this->operationalLines($organizationId, "{$year}-01-01", "{$year}-12-31")
+                $rows = $this->chartLines($organizationId, "{$year}-01-01", "{$year}-12-31")
                     ->groupBy('accounts.uuid', 'accounts.type', 'accounts.code', 'accounts.name')
-                    ->groupByRaw('EXTRACT(MONTH FROM journal_entries.date)')
-                    ->selectRaw('accounts.uuid AS account_uuid, accounts.type AS account_type, accounts.code, accounts.name, EXTRACT(MONTH FROM journal_entries.date) AS month, COALESCE(SUM(transaction_lines.debit), 0) AS total_debit, COALESCE(SUM(transaction_lines.credit), 0) AS total_credit')
+                    ->groupByRaw('EXTRACT(MONTH FROM '.self::CHART_DATE.')')
+                    ->selectRaw('accounts.uuid AS account_uuid, accounts.type AS account_type, accounts.code, accounts.name, EXTRACT(MONTH FROM '.self::CHART_DATE.') AS month, COALESCE(SUM(transaction_lines.debit), 0) AS total_debit, COALESCE(SUM(transaction_lines.credit), 0) AS total_credit')
                     ->get()
                     ->groupBy(fn ($row) => (int) $row->month);
 
@@ -279,7 +286,7 @@ class LedgerQueryService
     {
         $from = Carbon::create($year, $month, 1)->startOfMonth();
 
-        $rows = $this->operationalLines($organizationId, $from->toDateString(), $from->copy()->endOfMonth()->toDateString())
+        $rows = $this->chartLines($organizationId, $from->toDateString(), $from->copy()->endOfMonth()->toDateString())
             ->orderBy('journal_entries.date')
             ->orderBy('journal_entries.reference')
             ->orderBy('transaction_lines.id')
@@ -776,6 +783,29 @@ class LedgerQueryService
                 $query->orWhere('accounts.code', 'like', $prefix.'%');
             }
         }
+    }
+
+    /**
+     * The operational lines the dashboard chart plots, placed by
+     * {@see self::CHART_DATE}: a reversal counts in the month of the entry it
+     * reverses, so cancelling an old booking later does not dent the month the
+     * reversal happens to be dated in. A replacement stays on its own date.
+     *
+     * @return QueryBuilder
+     */
+    private function chartLines(string $organizationId, string $fromDate, string $toDate)
+    {
+        return DB::table('transaction_lines')
+            ->join('accounts', 'accounts.id', '=', 'transaction_lines.account_id')
+            ->join('journal_entries', 'journal_entries.id', '=', 'transaction_lines.journal_entry_id')
+            ->leftJoin('journal_entries AS reversed_entries', 'reversed_entries.id', '=', 'journal_entries.reversal_of_entry_id')
+            ->where('journal_entries.organization_id', $organizationId)
+            ->where('journal_entries.is_posted', true)
+            ->whereRaw(self::CHART_DATE.' BETWEEN ? AND ?', [$fromDate, $toDate])
+            ->whereIn('accounts.type', [AccountType::Revenue->value, AccountType::Expense->value])
+            ->where(fn ($query) => $query
+                ->whereNull('journal_entries.type')
+                ->orWhereNotIn('journal_entries.type', self::STRUCTURAL_ENTRY_TYPES));
     }
 
     /**

@@ -16,6 +16,7 @@ use App\Domains\Expenses\Services\ExpenseService;
 use App\Domains\Invoicing\Models\Invoice;
 use App\Domains\Invoicing\Queries\InvoiceReportingQuery;
 use App\Domains\Organizations\Models\Organization;
+use App\Support\ChartCategory;
 use App\Support\Money;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
@@ -64,16 +65,46 @@ class DashboardService
         $months = [];
         foreach ([$year - 1, $year, $year + 1] as $y) {
             $totals = $this->ledgerService->monthlyTotals($organizationId, $y);
+            $accounts = $this->ledgerService->monthlyAccountTotals($organizationId, $y);
             foreach (range(1, 12) as $m) {
                 $months[] = [
                     'key' => sprintf('%04d-%02d', $y, $m),
                     'revenue' => (string) $totals['revenue'][$m],
                     'expenses' => (string) $totals['expenses'][$m],
+                    'revenue_by' => $this->byCategory($accounts['revenue'][$m] ?? [], (string) $totals['revenue'][$m], ChartCategory::REVENUE, fn (string $code) => ChartCategory::revenue($code)),
+                    'expenses_by' => $this->byCategory($accounts['expenses'][$m] ?? [], (string) $totals['expenses'][$m], ChartCategory::EXPENSES, fn (string $code) => ChartCategory::expense($code)),
                 ];
             }
         }
 
         return $months;
+    }
+
+    /**
+     * One month's account totals summed by chart category. What is left of
+     * the month's total goes to "other", so the stack always adds up to it.
+     *
+     * @param  list<array{uuid: string, code: string, name: string, amount: string}>  $accounts
+     * @param  list<string>  $keys
+     * @param  \Closure(string): string  $categoryOf
+     * @return array<string, string>
+     */
+    private function byCategory(array $accounts, string $total, array $keys, \Closure $categoryOf): array
+    {
+        $sums = ChartCategory::zero($keys);
+        foreach ($accounts as $account) {
+            $category = $categoryOf((string) $account['code']);
+            if ($category !== 'other') {
+                $sums[$category] = Money::add($sums[$category], (string) $account['amount']);
+            }
+        }
+        $sums['other'] = array_reduce(
+            array_filter(array_keys($sums), fn (string $key) => $key !== 'other'),
+            fn (string $rest, string $key) => Money::subtract($rest, $sums[$key]),
+            Money::of($total),
+        );
+
+        return $sums;
     }
 
     /**

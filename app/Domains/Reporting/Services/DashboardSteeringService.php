@@ -2,10 +2,14 @@
 
 namespace App\Domains\Reporting\Services;
 
+use App\Domains\Invoicing\Enums\InvoiceType;
+use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Services\SteeringService;
+use App\Support\ChartCategory;
 use App\Support\Money;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The steering figures the dashboard shows: what is still expected to come
@@ -35,7 +39,7 @@ class DashboardSteeringService
     public function forYear(string $organizationId, int $year): array
     {
         return Cache::tags(["org:{$organizationId}:dashboard"])->remember(
-            "dashboard_steering:v1:{$organizationId}:{$year}",
+            "dashboard_steering:v2:{$organizationId}:{$year}",
             300,
             fn () => $this->compute($organizationId, $year),
         );
@@ -60,11 +64,14 @@ class DashboardSteeringService
             'income' => $this->income($openPayments, $data['pending_payments'] ?? [], $openInvoices, $year, $today),
             'expenses' => $this->expenses($data['expected_expenses'] ?? null, $names, $blocks),
             'result' => $this->result($data['year_result'] ?? null),
-            'people' => $this->people($data['people'], $months),
+            'people' => $this->people($data['people'], $months, $this->jobDates($organizationId, $data['people'])),
             'forecast' => array_map(fn (array $m) => [
                 'key' => (string) $m['key'],
                 'income' => (string) $m['income'],
                 'expenses' => (string) $m['expenses'],
+                // Expected income is what jobs still bring.
+                'income_by' => [...ChartCategory::zero(ChartCategory::REVENUE), 'jobs' => (string) $m['income']],
+                'expenses_by' => $m['expenses_by'] ?? [...ChartCategory::zero(ChartCategory::EXPENSES), 'other' => (string) $m['expenses']],
             ], $data['outlook']['months'] ?? []),
             'checks' => [
                 'done_without_revenue' => count($data['done_without_revenue'] ?? []),
@@ -234,14 +241,113 @@ class DashboardSteeringService
     }
 
     /**
+     * One job of a person: their part, how much of it is invoiced and paid,
+     * the last invoice and payment day and the customer.
+     *
+     * @param  array<string, mixed>  $job
+     * @param  array{customer?: string|null, invoiced_on?: string|null, paid_on?: string|null}  $dates
+     * @return array<string, mixed>
+     */
+    private function job(array $job, array $dates): array
+    {
+        $part = (string) $job['part'];
+        $notInvoiced = (string) ($job['rest_part'] ?? '0.00');
+        $open = (string) ($job['open_part'] ?? '0.00');
+        $invoiced = Money::subtract($part, $notInvoiced);
+        $paid = Money::subtract($invoiced, $open);
+
+        $state = match (true) {
+            Money::isPositive($notInvoiced) && ! Money::isPositive($invoiced) => 'working',
+            Money::isPositive($open) || Money::isPositive($notInvoiced) => 'invoiced',
+            default => 'paid',
+        };
+
+        return [
+            'id' => $job['id'],
+            'code' => $job['code'],
+            'name' => $job['name'],
+            'group' => $job['group'] ?? null,
+            'status' => $job['status'],
+            'state' => $state,
+            'billing' => $job['billing'] ?? null,
+            'share' => (string) $job['share'],
+            'part' => $part,
+            'invoiced' => $invoiced,
+            'paid' => $paid,
+            'open' => Money::add($open, $notInvoiced),
+            'customer' => $dates['customer'] ?? null,
+            'invoiced_on' => $dates['invoiced_on'] ?? null,
+            'paid_on' => $dates['paid_on'] ?? null,
+            'booked' => (bool) $job['booked'],
+            'general' => (bool) ($job['general'] ?? false),
+        ];
+    }
+
+    /**
+     * The customer, the last invoice day and the last payment day of every
+     * job a person worked on, in three queries.
+     *
+     * @param  list<array<string, mixed>>  $people
+     * @return array<int, array{customer: string|null, invoiced_on: string|null, paid_on: string|null}>
+     */
+    private function jobDates(string $organizationId, array $people): array
+    {
+        $ids = array_values(array_unique(array_map(
+            fn (array $job) => (int) $job['id'],
+            array_merge(...array_map(fn (array $person) => $person['jobs'] ?? [], $people)),
+        )));
+        if ($ids === []) {
+            return [];
+        }
+
+        $invoiced = DB::table('invoices')
+            ->join('invoice_projects', 'invoice_projects.invoice_id', '=', 'invoices.id')
+            ->where('invoices.organization_id', $organizationId)
+            ->whereNull('invoices.deleted_at')
+            ->where('invoices.type', InvoiceType::Invoice->value)
+            ->whereIn('invoice_projects.cost_center_id', $ids)
+            ->groupBy('invoice_projects.cost_center_id')
+            ->selectRaw('invoice_projects.cost_center_id AS job_id, MAX(invoices.issue_date) AS day')
+            ->pluck('day', 'job_id');
+        $paid = DB::table('invoice_payments')
+            ->join('invoices', 'invoices.id', '=', 'invoice_payments.invoice_id')
+            ->join('invoice_projects', 'invoice_projects.invoice_id', '=', 'invoices.id')
+            ->where('invoice_payments.organization_id', $organizationId)
+            ->whereNull('invoices.deleted_at')
+            ->where('invoices.type', InvoiceType::Invoice->value)
+            ->whereIn('invoice_projects.cost_center_id', $ids)
+            ->groupBy('invoice_projects.cost_center_id')
+            ->selectRaw('invoice_projects.cost_center_id AS job_id, MAX(invoice_payments.payment_date) AS day')
+            ->pluck('day', 'job_id');
+        $customers = Project::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->whereIn('id', $ids)
+            ->with('contact')
+            ->get()
+            ->mapWithKeys(fn (Project $project) => [$project->id => $project->contact?->name]);
+
+        $out = [];
+        foreach ($ids as $id) {
+            $out[$id] = [
+                'customer' => $customers[$id] ?? null,
+                'invoiced_on' => isset($invoiced[$id]) ? substr((string) $invoiced[$id], 0, 10) : null,
+                'paid_on' => isset($paid[$id]) ? substr((string) $paid[$id], 0, 10) : null,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
      * One box per person who earns or draws anything this year, with what
      * came in and is still expected month by month.
      *
      * @param  list<array<string, mixed>>  $people
      * @param  array<string, array{booked: array<int, string>, expected: array<int, string>}>  $months
+     * @param  array<int, array{customer?: string|null, invoiced_on?: string|null, paid_on?: string|null}>  $dates
      * @return list<array<string, mixed>>
      */
-    private function people(array $people, array $months): array
+    private function people(array $people, array $months, array $dates): array
     {
         $out = [];
         foreach ($people as $person) {
@@ -257,6 +363,12 @@ class DashboardSteeringService
             if (! $active) {
                 continue;
             }
+
+            $jobs = array_map(fn (array $job) => $this->job($job, $dates[(int) $job['id']] ?? []), $person['jobs'] ?? []);
+            $total = fn (string $field) => array_reduce($jobs, fn (string $sum, array $job) => Money::add($sum, (string) $job[$field]), '0.00');
+            $worked = $total('part');
+            $invoiced = $total('invoiced');
+            $paid = $total('paid');
 
             $out[] = [
                 'employee_id' => $id,
@@ -274,18 +386,13 @@ class DashboardSteeringService
                 'drawn' => (string) $person['drawn'],
                 'play' => (string) $person['play'],
                 'payout' => $person['payout'],
-                'jobs' => array_map(fn (array $job) => [
-                    'id' => $job['id'],
-                    'code' => $job['code'],
-                    'name' => $job['name'],
-                    'group' => $job['group'] ?? null,
-                    'status' => $job['status'],
-                    'billing' => $job['billing'] ?? null,
-                    'share' => (string) $job['share'],
-                    'part' => (string) $job['part'],
-                    'booked' => (bool) $job['booked'],
-                    'general' => (bool) ($job['general'] ?? false),
-                ], $person['jobs'] ?? []),
+                // The person page: worked on, how much is invoiced and paid.
+                'worked' => $worked,
+                'paid' => $paid,
+                'invoiced_open' => Money::subtract($invoiced, $paid),
+                'not_invoiced' => Money::subtract($worked, $invoiced),
+                'other_drawn' => Money::add((string) $person['acquisitions'], (string) $person['assigned_costs']),
+                'jobs' => $jobs,
             ];
         }
 

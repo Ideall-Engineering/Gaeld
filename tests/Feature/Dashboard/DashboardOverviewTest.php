@@ -100,7 +100,63 @@ class DashboardOverviewTest extends TestCase
                 ->where('steering.income.groups.0.amount', '500.00')
                 ->has('steering.expenses.groups', 5)
                 ->has('steering.result.profit_before')
-                ->has('steering.forecast'));
+                ->has('steering.forecast')
+                ->missing('steering.people.0.jobs'));
+    }
+
+    public function test_the_chart_months_are_split_by_category(): void
+    {
+        $this->actAsOrg()->get('/dashboard?year=2026')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('chartMonths.0.revenue_by', 3)
+                ->has('chartMonths.0.expenses_by', 5)
+                ->where('chartMonths.0.revenue_by.other', '0.00')
+                ->where('chartMonths.0.expenses_by.wages', '0.00'));
+    }
+
+    public function test_a_person_has_a_page_of_their_own(): void
+    {
+        $this->enableProjects();
+        $anna = Employee::factory()->for($this->organization)->create(['first_name' => 'Anna', 'last_name' => 'A', 'is_active' => true]);
+        $job = $this->makeProject('J1');
+        $job->update(['status' => ProjectStatus::InProgress]);
+        ProjectShare::create(['organization_id' => $this->organization->id, 'cost_center_id' => $job->id, 'employee_id' => $anna->id, 'share' => '100']);
+        $paid = $this->invoiceFor($job, ['status' => 'paid', 'subtotal' => '1000.00', 'total' => '1081.00', 'due_date' => '2026-10-10']);
+        InvoicePayment::create([
+            'organization_id' => $this->organization->id,
+            'invoice_id' => $paid->id,
+            'amount' => '1081.00',
+            'payment_date' => '2026-10-05',
+        ]);
+
+        $this->actAsOrg()->get("/dashboard/people/{$anna->id}?year=2026&month=2026-10")
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Dashboard/Person')
+                ->where('year', 2026)
+                ->where('month', '2026-10')
+                ->where('person.name', 'Anna A')
+                ->has('person.worked')
+                ->has('person.paid')
+                ->has('person.invoiced_open')
+                ->has('person.not_invoiced')
+                ->has('person.other_drawn')
+                ->has('person.jobs')
+                ->missing('person.months')
+                ->has('people', 1));
+    }
+
+    public function test_an_unknown_person_is_not_found(): void
+    {
+        $this->enableProjects();
+
+        $this->actAsOrg()->get('/dashboard/people/999999?year=2026')->assertNotFound();
+    }
+
+    public function test_the_person_page_needs_the_projects_module(): void
+    {
+        $this->actAsOrg()->get('/dashboard/people/1?year=2026')->assertForbidden();
     }
 
     /**

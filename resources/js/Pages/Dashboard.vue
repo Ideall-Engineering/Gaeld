@@ -5,7 +5,6 @@ import AppLayout from '@/Components/AppLayout.vue'
 import BreakdownTile from '@/Components/Dashboard/BreakdownTile.vue'
 import TodoPanel from '@/Components/Dashboard/TodoPanel.vue'
 import PeopleEarnings from '@/Components/Dashboard/PeopleEarnings.vue'
-import PersonDetail from '@/Components/Dashboard/PersonDetail.vue'
 import RevenueExpenseChart from '@/Components/Dashboard/RevenueExpenseChart.vue'
 import MonthDetail from '@/Components/Dashboard/MonthDetail.vue'
 import ExpectedIncomeDetail from '@/Components/Dashboard/ExpectedIncomeDetail.vue'
@@ -218,19 +217,6 @@ const monthShown = computed(() => selectedMonth.value
       </template>
     </div>
 
-    <!-- Who earns how much and when -->
-    <div v-if="steering" id="dashboard-detail-people" class="mt-6 scroll-mt-4">
-      <PeopleEarnings :people="steering.people" :result="result" :year="displayYear" @details="(id) => open('person:' + id)" />
-    </div>
-    <div v-if="steering && detailKind === 'person' && steering.people.length" id="dashboard-detail-person" class="mt-4 scroll-mt-4">
-      <PersonDetail
-        :people="steering.people"
-        :employee-id="detailArg"
-        @select="(id) => open('person:' + id)"
-        @close="closeDetail"
-      />
-    </div>
-
     <!-- Chart and month view -->
     <div class="mt-6">
       <RevenueExpenseChart
@@ -250,6 +236,11 @@ const monthShown = computed(() => selectedMonth.value
         :expected-expenses="steering?.expenses?.rows ?? []"
         @clear="selectMonth(null)"
       />
+    </div>
+
+    <!-- Who earns how much and when; each person has a page of their own -->
+    <div v-if="steering" id="dashboard-detail-people" class="mt-6 scroll-mt-4">
+      <PeopleEarnings :people="steering.people" :result="result" :year="displayYear" />
     </div>
 
     <!-- Details of the tiles -->

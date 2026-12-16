@@ -13,6 +13,7 @@ import { intlLocale } from '@/lib/utils'
 /**
  * Who earns how much and when: one box per person with what came in
  * (by the day of payment) and what is still expected, month by month.
+ * "Details" and a month's bar open the person's own page.
  */
 const props = defineProps({
   people: { type: Array, default: () => [] },
@@ -20,7 +21,6 @@ const props = defineProps({
   year: { type: Number, required: true },
 })
 
-const emit = defineEmits(['details'])
 const { t } = useTranslations()
 const { formatCurrency, locale } = useFormatters()
 
@@ -40,6 +40,12 @@ function height(value) {
   return `${Math.round((Math.max(0, num(value)) / max.value) * 100)}%`
 }
 
+function personUrl(person, month = null) {
+  const params = new URLSearchParams({ year: String(props.year) })
+  if (month) params.set('month', `${props.year}-${String(month).padStart(2, '0')}`)
+  return `/dashboard/people/${encodeURIComponent(person.employee_id)}?${params}`
+}
+
 function title(person, m) {
   return `${monthLetters.value[m.month - 1]}: ${t('dash_people_received')} ${formatCurrency(m.booked)}, ${t('dash_people_expected')} ${formatCurrency(m.expected)}`
 }
@@ -56,17 +62,18 @@ function title(person, m) {
         <div v-for="person in people" :key="person.employee_id" class="rounded-lg border border-[hsl(var(--border))] p-3">
           <div class="mb-2 flex items-center justify-between">
             <span class="font-semibold">{{ person.name }}</span>
-            <button type="button" class="text-xs font-medium text-[hsl(var(--primary))] hover:underline" @click="emit('details', person.employee_id)">
+            <Link :href="personUrl(person)" class="text-xs font-medium text-[hsl(var(--primary))] hover:underline">
               {{ t('dash_details') }} ›
-            </button>
+            </Link>
           </div>
           <div class="flex gap-4">
             <div class="flex-1">
               <div class="flex h-24 items-end gap-1">
-                <div
+                <Link
                   v-for="m in person.months"
                   :key="m.month"
-                  class="flex h-full flex-1 flex-col justify-end"
+                  :href="personUrl(person, m.month)"
+                  class="flex h-full flex-1 flex-col justify-end hover:opacity-80"
                   :title="title(person, m)"
                 >
                   <div
@@ -79,7 +86,7 @@ function title(person, m) {
                     :class="['bg-green-600', num(m.expected) > 0 ? '' : 'rounded-t-sm']"
                     :style="{ height: height(m.booked) }"
                   />
-                </div>
+                </Link>
               </div>
               <div class="mt-1 flex gap-1 text-center text-[10px] text-[hsl(var(--muted-foreground))]">
                 <span v-for="(letter, i) in monthLetters" :key="i" class="flex-1">{{ letter }}</span>
