@@ -123,6 +123,43 @@ class LedgerQueryAggregatesTest extends TestCase
         $this->assertSame([], $byAccount['expenses'][3], 'A booking and its reversal say nothing worth showing.');
     }
 
+    public function test_chart_months_place_a_reversal_in_the_month_of_the_entry_it_reverses(): void
+    {
+        $this->postCost('2026-05-12', '750.00');
+        $this->postCost('2026-11-03', '400.00');
+        $this->postJournalEntry('2026-11-01', [
+            $this->journalLine($this->account('1020'), '750.00', '0.00'),
+            $this->journalLine($this->account('6500'), '0.00', '750.00'),
+        ], 'REV-COST-2026-05-12');
+        $this->linkReversal('REV-COST-2026-05-12', 'COST-2026-05-12');
+
+        $totals = $this->service->monthlyTotals($this->org->id, 2026);
+        $byAccount = $this->service->monthlyAccountTotals($this->org->id, 2026);
+        $may = $this->service->monthLines($this->org->id, 2026, 5);
+        $november = $this->service->monthLines($this->org->id, 2026, 11);
+
+        $this->assertSame('0.00', $totals['expenses'][5], 'The reversal cancels the May booking in May.');
+        $this->assertSame('400.00', $totals['expenses'][11], 'November shows only what belongs to November.');
+        $this->assertSame([], $byAccount['expenses'][5]);
+        $this->assertCount(2, $may['expenses']);
+        $this->assertSame('2026-11-01', $may['expenses'][1]['date'], 'The month view keeps the real booking date.');
+        $this->assertCount(1, $november['expenses']);
+    }
+
+    public function test_period_totals_keep_a_reversal_on_its_own_date(): void
+    {
+        $this->postCost('2026-05-12', '750.00');
+        $this->postJournalEntry('2026-11-01', [
+            $this->journalLine($this->account('1020'), '750.00', '0.00'),
+            $this->journalLine($this->account('6500'), '0.00', '750.00'),
+        ], 'REV-COST-2026-05-12');
+        $this->linkReversal('REV-COST-2026-05-12', 'COST-2026-05-12');
+
+        $totals = $this->service->periodTotals($this->org->id, '2026-11-01', '2026-11-30');
+
+        $this->assertSame('-750.00', $totals['expenses'], 'Reports outside the chart follow the booking date.');
+    }
+
     public function test_latest_operational_entry_date_skips_structural_entries(): void
     {
         $this->postSale('2026-02-10', '2000.00');
@@ -158,6 +195,16 @@ class LedgerQueryAggregatesTest extends TestCase
             $this->journalLine($this->account('6500'), $amount, '0.00'),
             $this->journalLine($this->account('1020'), '0.00', $amount),
         ], 'COST-'.$date);
+    }
+
+    private function linkReversal(string $reversal, string $original): void
+    {
+        $originalId = JournalEntry::where('organization_id', $this->org->id)->where('reference', $original)->value('id');
+        JournalEntry::where('organization_id', $this->org->id)
+            ->where('reference', $reversal)
+            ->update(['reversal_of_entry_id' => $originalId]);
+
+        app(LedgerService::class)->flushCache($this->org->id);
     }
 
     private function markLatestEntryAs(string $type): void
