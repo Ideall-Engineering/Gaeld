@@ -53,7 +53,7 @@ class InvoiceAccountingService
      *
      * Accounting effect (multi-VAT aware):
      *   Debit  1100 Accounts Receivable  (invoice total incl. VAT)
-     *   Credit 3000 Revenue from Services (net amount per VAT group)
+     *   Credit 3000 Revenue (or the organization's revenue account, net per VAT group)
      *   Credit 2200 VAT Output Tax        (VAT amount per VAT group)
      *
      * For credit notes, debit/credit are reversed:
@@ -86,7 +86,7 @@ class InvoiceAccountingService
             $toLedger = fn (string $amount): string => Money::round(Money::multiply($amount, $rate));
 
             $ar = $this->ledgerQuery->resolveAccount($orgId, AccountCode::ACCOUNTS_RECEIVABLE);
-            $revenue = $this->ledgerQuery->resolveAccount($orgId, AccountCode::REVENUE);
+            $revenue = $this->ledgerQuery->resolveAccount($orgId, $this->revenueAccountCode($invoice));
 
             $lines = [];
 
@@ -185,6 +185,15 @@ class InvoiceAccountingService
 
             return $invoice->fresh(['lines', 'customer', 'journalEntry.lines']);
         });
+    }
+
+    /**
+     * The revenue account invoices are credited to: the organization's
+     * choice, else 3000.
+     */
+    public function revenueAccountCode(Invoice $invoice): string
+    {
+        return $invoice->organization->invoice_revenue_account_code ?: AccountCode::REVENUE;
     }
 
     /**
