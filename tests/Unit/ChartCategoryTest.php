@@ -23,6 +23,8 @@ class ChartCategoryTest extends TestCase
         $this->assertSame('wages', ChartCategory::expense('5000'));
         $this->assertSame('wages', ChartCategory::expense('5700'));
         $this->assertSame('rent', ChartCategory::expense('6000'));
+        $this->assertSame('rent', ChartCategory::expense('6010'));
+        $this->assertSame('other', ChartCategory::expense('6033'), 'Software on 60xx is not rent.');
         $this->assertSame('other', ChartCategory::expense('6570'));
         $this->assertSame('other', ChartCategory::expense('4000'));
         $this->assertSame('wages', ChartCategory::expense(null, 'salary'));
