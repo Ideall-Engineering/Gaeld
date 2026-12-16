@@ -3723,6 +3723,8 @@ return [
     'dash_cat_revenue_other' => 'Übrige Erträge',
     'dash_cat_expenses_wages' => 'Löhne',
     'dash_cat_expenses_rent' => 'Miete',
+    'dash_cat_expenses_it' => 'IT und Software',
+    'dash_cat_expenses_office' => 'Büromaterial',
     'dash_cat_expenses_other' => 'Übrige Ausgaben',
     'dash_chart_expected' => 'erwartet',
     'dash_legend_click_hides' => 'Klick blendet aus',

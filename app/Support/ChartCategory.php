@@ -8,14 +8,14 @@ namespace App\Support;
  *
  * Revenue: services and jobs (34xx), material and resale (30xx to 33xx),
  * everything else. Expenses: wages and social costs (5xxx), rent and
- * ancillary costs (6000 to 6019), everything else. The rest of 60xx holds
- * operating costs such as software and fees, so it is not rent.
+ * ancillary costs (6000 to 6019), IT and software (6030 to 6039), office
+ * supplies (6040 and 6500), everything else.
  */
 final class ChartCategory
 {
     public const REVENUE = ['jobs', 'material', 'other'];
 
-    public const EXPENSES = ['wages', 'rent', 'other'];
+    public const EXPENSES = ['wages', 'rent', 'it', 'office', 'other'];
 
     /** Expected expense sources that are wages whatever their account. */
     private const WAGE_SOURCES = ['salary', 'social'];
@@ -49,6 +49,14 @@ final class ChartCategory
 
         if (preg_match('/^60[01]/', $code) === 1) {
             return 'rent';
+        }
+
+        if (str_starts_with($code, '603')) {
+            return 'it';
+        }
+
+        if (str_starts_with($code, '6040') || str_starts_with($code, '6500')) {
+            return 'office';
         }
 
         return 'other';

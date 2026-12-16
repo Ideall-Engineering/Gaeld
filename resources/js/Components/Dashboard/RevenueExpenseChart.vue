@@ -83,6 +83,8 @@ const categories = [
   { key: 'other', side: 'revenue', color: '#86efac', light: 'rgba(134,239,172,0.25)' },
   { key: 'wages', side: 'expenses', color: '#991b1b', light: 'rgba(153,27,27,0.18)' },
   { key: 'rent', side: 'expenses', color: '#ea580c', light: 'rgba(234,88,12,0.18)' },
+  { key: 'it', side: 'expenses', color: '#7c3aed', light: 'rgba(124,58,237,0.18)' },
+  { key: 'office', side: 'expenses', color: '#ca8a04', light: 'rgba(202,138,4,0.18)' },
   { key: 'other', side: 'expenses', color: '#f87171', light: 'rgba(248,113,113,0.22)' },
 ]
 const hidden = ref(new Set())

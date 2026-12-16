@@ -3731,6 +3731,8 @@ return [
     'dash_cat_revenue_other' => 'Autres produits',
     'dash_cat_expenses_wages' => 'Salaires',
     'dash_cat_expenses_rent' => 'Loyer',
+    'dash_cat_expenses_it' => 'Informatique et logiciels',
+    'dash_cat_expenses_office' => 'Fournitures de bureau',
     'dash_cat_expenses_other' => 'Autres charges',
     'dash_chart_expected' => 'attendu',
     'dash_legend_click_hides' => 'Cliquer pour masquer',

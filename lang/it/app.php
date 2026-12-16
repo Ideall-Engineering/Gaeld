@@ -3727,6 +3727,8 @@ return [
     'dash_cat_revenue_other' => 'Altri ricavi',
     'dash_cat_expenses_wages' => 'Salari',
     'dash_cat_expenses_rent' => 'Affitto',
+    'dash_cat_expenses_it' => 'IT e software',
+    'dash_cat_expenses_office' => 'Materiale d\'ufficio',
     'dash_cat_expenses_other' => 'Altri costi',
     'dash_chart_expected' => 'previsto',
     'dash_legend_click_hides' => 'Clic per nascondere',

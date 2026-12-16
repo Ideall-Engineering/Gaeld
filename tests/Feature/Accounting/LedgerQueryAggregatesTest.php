@@ -148,7 +148,7 @@ class LedgerQueryAggregatesTest extends TestCase
         $this->assertCount(1, $november['expenses']);
     }
 
-    public function test_chart_months_place_a_correction_replacement_with_the_entry_it_corrects(): void
+    public function test_chart_months_keep_a_correction_replacement_on_its_own_date(): void
     {
         $this->postCost('2026-08-14', '700.00');
         $this->postJournalEntry('2026-09-12', [
@@ -164,8 +164,8 @@ class LedgerQueryAggregatesTest extends TestCase
 
         $totals = $this->service->monthlyTotals($this->org->id, 2026);
 
-        $this->assertSame('650.00', $totals['expenses'][8], 'August shows the corrected amount.');
-        $this->assertSame('0.00', $totals['expenses'][9], 'September is not shifted by the correction.');
+        $this->assertSame('0.00', $totals['expenses'][8], 'The reversal cancels the August booking in August.');
+        $this->assertSame('650.00', $totals['expenses'][9], 'The replacement stays on the date it was given.');
     }
 
     public function test_period_totals_keep_a_reversal_on_its_own_date(): void
