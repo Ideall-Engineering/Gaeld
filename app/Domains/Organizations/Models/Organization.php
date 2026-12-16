@@ -49,6 +49,9 @@ use Illuminate\Support\Carbon;
  * @property bool $require_two_factor
  * @property int|null $default_payment_terms_days
  * @property int|null $payroll_payday
+ * @property bool $payroll_auto_run
+ * @property string|null $payroll_auto_run_period
+ * @property string|null $payroll_auto_post_period
  * @property Carbon|null $suspended_at
  * @property string|null $suspended_reason
  * @property Carbon|null $deleted_at
@@ -64,6 +67,9 @@ class Organization extends Model
         'payroll_salary_account_code',
         'payroll_reimbursement_account_code',
         'payroll_payday',
+        'payroll_auto_run',
+        'payroll_auto_run_period',
+        'payroll_auto_post_period',
         'name',
         'legal_name',
         'address',
@@ -105,6 +111,7 @@ class Organization extends Model
             'require_two_factor' => 'boolean',
             'default_payment_terms_days' => 'integer',
             'payroll_payday' => 'integer',
+            'payroll_auto_run' => 'boolean',
             'closed_fiscal_years' => 'array',
             'enabled_modules' => 'array',
             'posted_entry_edit_mode' => PostedEntryEditMode::class,

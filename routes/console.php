@@ -39,6 +39,12 @@ Schedule::job(GenerateRecurringInvoicesJob::class)->dailyAt('03:00');
 Schedule::job(GenerateRecurringExpensesJob::class)->dailyAt('03:30');
 
 /**
+ * Automatic payroll run (04:15) for organizations that switched it on: drafts
+ * the month's salary slips on the 1st, posts them on the payday.
+ */
+Schedule::command('gaeld:payroll-auto-run')->dailyAt('04:15')->withoutOverlapping();
+
+/**
  * Daily automations (04:30). The command is a no-op while FEATURE_AUTOMATION is
  * off, and each run is keyed by the calendar day so a second firing does nothing.
  */
