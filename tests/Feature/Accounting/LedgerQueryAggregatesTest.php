@@ -8,6 +8,7 @@ use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Accounting\Services\LedgerQueryService;
 use App\Domains\Accounting\Services\LedgerService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 use Tests\Traits\CreatesAccountingFixtures;
@@ -146,6 +147,26 @@ class LedgerQueryAggregatesTest extends TestCase
         $this->assertCount(1, $november['expenses']);
     }
 
+    public function test_chart_months_place_a_correction_replacement_with_the_entry_it_corrects(): void
+    {
+        $this->postCost('2026-08-14', '700.00');
+        $this->postJournalEntry('2026-09-12', [
+            $this->journalLine($this->account('1020'), '700.00', '0.00'),
+            $this->journalLine($this->account('6500'), '0.00', '700.00'),
+        ], 'REV-COST-2026-08-14');
+        $this->linkReversal('REV-COST-2026-08-14', 'COST-2026-08-14');
+        $this->postJournalEntry('2026-09-12', [
+            $this->journalLine($this->account('6500'), '650.00', '0.00'),
+            $this->journalLine($this->account('1020'), '0.00', '650.00'),
+        ], 'NEW-COST-2026-08-14');
+        $this->linkCorrection('COST-2026-08-14', 'REV-COST-2026-08-14', 'NEW-COST-2026-08-14');
+
+        $totals = $this->service->monthlyTotals($this->org->id, 2026);
+
+        $this->assertSame('650.00', $totals['expenses'][8], 'August shows the corrected amount.');
+        $this->assertSame('0.00', $totals['expenses'][9], 'September is not shifted by the correction.');
+    }
+
     public function test_period_totals_keep_a_reversal_on_its_own_date(): void
     {
         $this->postCost('2026-05-12', '750.00');
@@ -203,6 +224,26 @@ class LedgerQueryAggregatesTest extends TestCase
         JournalEntry::where('organization_id', $this->org->id)
             ->where('reference', $reversal)
             ->update(['reversal_of_entry_id' => $originalId]);
+
+        app(LedgerService::class)->flushCache($this->org->id);
+    }
+
+    private function linkCorrection(string $original, string $reversal, string $replacement): void
+    {
+        $id = fn (string $reference) => JournalEntry::where('organization_id', $this->org->id)->where('reference', $reference)->value('id');
+
+        DB::table('journal_corrections')->insert([
+            'id' => (string) Str::uuid(),
+            'organization_id' => $this->org->id,
+            'original_journal_entry_id' => $id($original),
+            'reversal_journal_entry_id' => $id($reversal),
+            'replacement_journal_entry_id' => $id($replacement),
+            'status' => 'posted',
+            'reason' => 'Test',
+            'source' => 'web',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         app(LedgerService::class)->flushCache($this->org->id);
     }

@@ -131,8 +131,12 @@ class LedgerQueryService
      */
     public const STRUCTURAL_ENTRY_TYPES = ['year_end_closing', 'historical_summary'];
 
-    /** The date the dashboard chart places a line by: a reversal takes the date of the entry it reverses. */
-    private const CHART_DATE = 'COALESCE(reversed_entries.date, journal_entries.date)';
+    /**
+     * The date the dashboard chart places a line by: a reversal, and the
+     * replacement a correction posts with it, take the date of the entry they
+     * correct.
+     */
+    private const CHART_DATE = 'COALESCE(reversed_entries.date, corrected_entries.date, journal_entries.date)';
 
     /**
      * Opening entries the year-end closing posts restate balances whose
@@ -783,9 +787,9 @@ class LedgerQueryService
 
     /**
      * The operational lines the dashboard chart plots, placed by
-     * {@see self::CHART_DATE}: a reversal counts in the month of the entry it
-     * reverses, so correcting an old booking later does not dent the month the
-     * correction happens to be dated in.
+     * {@see self::CHART_DATE}: a reversal and a correction's replacement count
+     * in the month of the entry they correct, so correcting an old booking
+     * later does not dent or shift the month the correction is dated in.
      *
      * @return QueryBuilder
      */
@@ -795,6 +799,8 @@ class LedgerQueryService
             ->join('accounts', 'accounts.id', '=', 'transaction_lines.account_id')
             ->join('journal_entries', 'journal_entries.id', '=', 'transaction_lines.journal_entry_id')
             ->leftJoin('journal_entries AS reversed_entries', 'reversed_entries.id', '=', 'journal_entries.reversal_of_entry_id')
+            ->leftJoin('journal_corrections AS chart_corrections', 'chart_corrections.replacement_journal_entry_id', '=', 'journal_entries.id')
+            ->leftJoin('journal_entries AS corrected_entries', 'corrected_entries.id', '=', 'chart_corrections.original_journal_entry_id')
             ->where('journal_entries.organization_id', $organizationId)
             ->where('journal_entries.is_posted', true)
             ->whereRaw(self::CHART_DATE.' BETWEEN ? AND ?', [$fromDate, $toDate])
