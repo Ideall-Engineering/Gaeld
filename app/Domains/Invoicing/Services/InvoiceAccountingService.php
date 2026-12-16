@@ -193,7 +193,7 @@ class InvoiceAccountingService
      */
     public function revenueAccountCode(Invoice $invoice): string
     {
-        return $invoice->organization?->invoice_revenue_account_code ?: AccountCode::REVENUE;
+        return $invoice->organization->invoice_revenue_account_code ?: AccountCode::REVENUE;
     }
 
     /**
