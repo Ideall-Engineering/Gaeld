@@ -24,7 +24,11 @@ class ChartCategoryTest extends TestCase
         $this->assertSame('wages', ChartCategory::expense('5700'));
         $this->assertSame('rent', ChartCategory::expense('6000'));
         $this->assertSame('rent', ChartCategory::expense('6010'));
-        $this->assertSame('other', ChartCategory::expense('6033'), 'Software on 60xx is not rent.');
+        $this->assertSame('it', ChartCategory::expense('6033'), 'Software on 60xx is not rent.');
+        $this->assertSame('it', ChartCategory::expense('6030'));
+        $this->assertSame('office', ChartCategory::expense('6040'));
+        $this->assertSame('office', ChartCategory::expense('6500'));
+        $this->assertSame('other', ChartCategory::expense('6020'));
         $this->assertSame('other', ChartCategory::expense('6570'));
         $this->assertSame('other', ChartCategory::expense('4000'));
         $this->assertSame('wages', ChartCategory::expense(null, 'salary'));
@@ -34,6 +38,6 @@ class ChartCategoryTest extends TestCase
 
     public function test_zero_has_every_category(): void
     {
-        $this->assertSame(['wages' => '0.00', 'rent' => '0.00', 'other' => '0.00'], ChartCategory::zero(ChartCategory::EXPENSES));
+        $this->assertSame(['wages' => '0.00', 'rent' => '0.00', 'it' => '0.00', 'office' => '0.00', 'other' => '0.00'], ChartCategory::zero(ChartCategory::EXPENSES));
     }
 }
