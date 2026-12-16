@@ -9,10 +9,11 @@ class ChartCategoryTest extends TestCase
 {
     public function test_revenue_is_split_by_account_number(): void
     {
-        $this->assertSame('jobs', ChartCategory::revenue('3400'));
-        $this->assertSame('jobs', ChartCategory::revenue('3499'));
+        $this->assertSame('jobs', ChartCategory::revenue('3100'));
+        $this->assertSame('jobs', ChartCategory::revenue('3199'));
         $this->assertSame('material', ChartCategory::revenue('3000'));
-        $this->assertSame('material', ChartCategory::revenue('3200'));
+        $this->assertSame('other', ChartCategory::revenue('3200'), 'Financial income is not material.');
+        $this->assertSame('other', ChartCategory::revenue('3400'));
         $this->assertSame('other', ChartCategory::revenue('3600'));
         $this->assertSame('other', ChartCategory::revenue('6950'));
         $this->assertSame('other', ChartCategory::revenue(null));
