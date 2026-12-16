@@ -3836,6 +3836,7 @@ return [
     'dash_month_expenses' => 'Expenses',
     'dash_month_current' => 'Current month. Pick another month in the chart.',
     'dash_month_selected' => 'Month selected in the chart.',
+    'dash_month_search' => 'Name, description or account',
     'dash_load_error' => 'Could not be loaded.',
     'dash_income_detail_title' => 'Income still expected: detail',
     'dash_income_detail_desc' => 'Net of VAT. Unsure items dashed, not in the total.',

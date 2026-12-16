@@ -7,6 +7,7 @@ use App\Domains\Accounting\Models\Account;
 use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Accounting\Services\LedgerQueryService;
 use App\Domains\Accounting\Services\LedgerService;
+use App\Support\ChartCategory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -196,6 +197,17 @@ class LedgerQueryAggregatesTest extends TestCase
 
         $this->assertTrue($this->service->hasOperationalActivityInYear($this->org->id, 2026));
         $this->assertFalse($this->service->hasOperationalActivityInYear($this->org->id, 2025));
+    }
+
+    public function test_month_lines_carry_their_chart_category(): void
+    {
+        $this->postSale('2026-03-02', '1200.00');
+        $this->postCost('2026-03-05', '300.00');
+
+        $march = $this->service->monthLines($this->org->id, 2026, 3);
+
+        $this->assertSame(ChartCategory::revenue('3000'), $march['revenue'][0]['category']);
+        $this->assertSame(ChartCategory::expense('6500'), $march['expenses'][0]['category']);
     }
 
     // ──────────────────────────────────────────────────────────────

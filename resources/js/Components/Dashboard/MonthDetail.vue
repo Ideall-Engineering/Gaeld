@@ -13,7 +13,9 @@ import { intlLocale } from '@/lib/utils'
 
 /**
  * One month in detail: what was booked as revenue and as expenses, as two
- * lists, and beside it what is still expected in that month.
+ * lists, and beside it what is still expected in that month. The lists can be
+ * narrowed to chart categories and by a search over name, description and
+ * account; the totals follow what is shown.
  */
 const props = defineProps({
   month: { type: String, required: true },
@@ -51,11 +53,50 @@ function sum(list) {
   return list.reduce((total, row) => total + Number(row.amount), 0)
 }
 
-const income = computed(() => data.value?.revenue ?? [])
-const expenses = computed(() => data.value?.expenses ?? [])
+// The chart categories, as the server names them; the fallback keeps the
+// filter working against an older payload.
+const categories = computed(() => {
+  const by = data.value?.categories ?? { revenue: ['jobs', 'material', 'other'], expenses: ['wages', 'rent', 'other'] }
+  return [
+    ...by.revenue.map((key) => ({ side: 'revenue', key })),
+    ...by.expenses.map((key) => ({ side: 'expenses', key })),
+  ]
+})
+const categoryId = (side, key) => `${side}:${key}`
+
+// No category chosen means all of them.
+const chosen = ref(new Set())
+const search = ref('')
+function toggleCategory(c) {
+  const next = new Set(chosen.value)
+  const key = categoryId(c.side, c.key)
+  next.has(key) ? next.delete(key) : next.add(key)
+  chosen.value = next
+}
+const filtering = computed(() => chosen.value.size > 0 || search.value.trim() !== '')
+
+function matches(side, row, texts) {
+  // Expected income is what jobs still bring, as in the chart.
+  const category = row.category ?? (side === 'revenue' ? 'jobs' : 'other')
+  if (chosen.value.size && !chosen.value.has(categoryId(side, category))) return false
+  const needle = search.value.trim().toLowerCase()
+  if (!needle) return true
+  return texts.some((text) => String(text ?? '').toLowerCase().includes(needle))
+}
+const bookedTexts = (r) => [r.description, r.reference, r.account_code, r.account_name, `${r.account_code} ${r.account_name}`]
+const expectedTexts = (r) => [r.label, r.job, r.person, r.block, r.account, r.source ? t('dash_expected_src_' + r.source) : null]
+
+const income = computed(() => (data.value?.revenue ?? []).filter((r) => matches('revenue', r, bookedTexts(r))))
+const expenses = computed(() => (data.value?.expenses ?? []).filter((r) => matches('expenses', r, bookedTexts(r))))
 const inMonth = (row) => (row.date ?? '').startsWith(props.month)
-const incomeExpected = computed(() => props.expectedIncome.filter((r) => r.sure && inMonth(r)))
-const expensesExpected = computed(() => props.expectedExpenses.filter((r) => r.in_result && inMonth(r)))
+const incomeExpected = computed(() => props.expectedIncome.filter((r) => r.sure && inMonth(r) && matches('revenue', r, expectedTexts(r))))
+const expensesExpected = computed(() => props.expectedExpenses.filter((r) => r.in_result && inMonth(r) && matches('expenses', r, expectedTexts(r))))
+
+function reset() {
+  chosen.value = new Set()
+  search.value = ''
+  if (props.isSelected) emit('clear')
+}
 
 const lists = computed(() => [
   { key: 'income', title: t('dash_month_income'), rows: income.value, expected: incomeExpected.value, tone: 'text-green-700 dark:text-green-400' },
@@ -71,9 +112,29 @@ const lists = computed(() => [
           <CardTitle>{{ title }}</CardTitle>
           <CardDescription>{{ isSelected ? t('dash_month_selected') : t('dash_month_current') }}</CardDescription>
         </div>
-        <button v-if="isSelected" type="button" class="inline-flex items-center gap-1 rounded-md bg-[hsl(var(--muted))] px-2 py-1 text-xs" @click="emit('clear')">
+        <button v-if="isSelected || filtering" type="button" class="inline-flex shrink-0 items-center gap-1 rounded-md bg-[hsl(var(--muted))] px-2 py-1 text-xs" @click="reset">
           <X class="h-3 w-3" />{{ t('clear_filter') }}
         </button>
+      </div>
+      <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+        <template v-for="(c, i) in categories" :key="categoryId(c.side, c.key)">
+          <span v-if="i > 0 && c.side !== categories[i - 1].side" class="mx-1 h-4 w-px bg-[hsl(var(--border))]" aria-hidden="true" />
+          <button
+            type="button"
+            :aria-pressed="chosen.has(categoryId(c.side, c.key))"
+            :class="['rounded-full border px-2 py-0.5', chosen.has(categoryId(c.side, c.key))
+              ? 'border-transparent bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]'
+              : 'border-[hsl(var(--border))] hover:bg-[hsl(var(--muted))]']"
+            @click="toggleCategory(c)"
+          >{{ t(`dash_cat_${c.side}_${c.key}`) }}</button>
+        </template>
+        <input
+          v-model="search"
+          type="search"
+          :placeholder="t('dash_month_search')"
+          :aria-label="t('dash_month_search')"
+          class="ml-auto w-56 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-1 text-xs"
+        >
       </div>
       <div v-if="state === 'ready'" class="mt-2 flex flex-wrap gap-4 text-sm">
         <span>{{ t('dash_month_income') }} <strong class="tabular-nums text-green-700 dark:text-green-400">{{ formatCurrency(sum(income)) }}</strong></span>

@@ -3777,6 +3777,7 @@ return [
     'dash_month_expenses' => 'Spese',
     'dash_month_current' => 'Mese corrente. Scegli un altro mese nel grafico.',
     'dash_month_selected' => 'Mese scelto nel grafico.',
+    'dash_month_search' => 'Nome, descrizione o conto',
     'dash_load_error' => 'Impossibile caricare.',
     'dash_income_detail_title' => 'Entrate ancora previste: dettaglio',
     'dash_income_detail_desc' => 'Netto senza IVA. Voci incerte tratteggiate, non nel totale.',
