@@ -3786,6 +3786,8 @@ return [
     'dash_cat_revenue_other' => 'Other revenue',
     'dash_cat_expenses_wages' => 'Wages',
     'dash_cat_expenses_rent' => 'Rent',
+    'dash_cat_expenses_it' => 'IT and software',
+    'dash_cat_expenses_office' => 'Office supplies',
     'dash_cat_expenses_other' => 'Other expenses',
     'dash_chart_expected' => 'expected',
     'dash_legend_click_hides' => 'Click to hide',
