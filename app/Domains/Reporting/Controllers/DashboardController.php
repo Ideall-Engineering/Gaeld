@@ -14,6 +14,7 @@ use App\Domains\Reporting\Services\DashboardService;
 use App\Domains\Reporting\Services\DashboardSteeringService;
 use App\Domains\Reporting\Services\DashboardTodoService;
 use App\Http\Controllers\Controller;
+use App\Support\ChartCategory;
 use App\Support\FeatureFlag;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -102,6 +103,7 @@ class DashboardController extends Controller
 
         return response()->json([
             'month' => $validated['month'],
+            'categories' => ['revenue' => ChartCategory::REVENUE, 'expenses' => ChartCategory::EXPENSES],
             ...$dashboardService->monthLines($currentOrg->id(), $year, $month),
         ]);
     }

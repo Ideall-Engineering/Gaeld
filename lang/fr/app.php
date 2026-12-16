@@ -3776,6 +3776,7 @@ return [
     'dash_month_expenses' => 'Dépenses',
     'dash_month_current' => 'Mois en cours. Choisissez un autre mois dans le graphique.',
     'dash_month_selected' => 'Mois choisi dans le graphique.',
+    'dash_month_search' => 'Nom, description ou compte',
     'dash_load_error' => 'Impossible de charger.',
     'dash_income_detail_title' => 'Recettes encore attendues : détail',
     'dash_income_detail_desc' => 'Net hors TVA. Postes incertains en pointillé, pas dans le total.',

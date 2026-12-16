@@ -9,6 +9,7 @@ use App\Domains\Accounting\Models\Account;
 use App\Domains\Accounting\Models\FiscalYear;
 use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Accounting\Models\JournalEntryRevision;
+use App\Support\ChartCategory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -280,7 +281,7 @@ class LedgerQueryService
      * dashboard chart (posted, structural entries left out), so the lists add
      * up to the bar the reader clicked. Amounts are natural-signed.
      *
-     * @return array{revenue: list<array{entry_id: string, date: string, reference: string|null, description: string|null, account_uuid: string, account_code: string, account_name: string, amount: string}>, expenses: list<array{entry_id: string, date: string, reference: string|null, description: string|null, account_uuid: string, account_code: string, account_name: string, amount: string}>}
+     * @return array{revenue: list<array{entry_id: string, date: string, reference: string|null, description: string|null, account_uuid: string, account_code: string, account_name: string, amount: string, category: string}>, expenses: list<array{entry_id: string, date: string, reference: string|null, description: string|null, account_uuid: string, account_code: string, account_name: string, amount: string, category: string}>}
      */
     public function monthLines(string $organizationId, int $year, int $month): array
     {
@@ -311,7 +312,8 @@ class LedgerQueryService
             $debit = (string) $row->debit;
             /** @var numeric-string $credit */
             $credit = (string) $row->credit;
-            $lists[$type === AccountType::Revenue ? 'revenue' : 'expenses'][] = [
+            $isRevenue = $type === AccountType::Revenue;
+            $lists[$isRevenue ? 'revenue' : 'expenses'][] = [
                 'entry_id' => (string) $row->journal_entry_id,
                 'date' => Carbon::parse($row->date)->toDateString(),
                 'reference' => $row->reference,
@@ -320,6 +322,10 @@ class LedgerQueryService
                 'account_code' => (string) $row->account_code,
                 'account_name' => (string) $row->account_name,
                 'amount' => $this->signedAmount($type, $debit, $credit),
+                // The chart category, so the month view can filter by it.
+                'category' => $isRevenue
+                    ? ChartCategory::revenue((string) $row->account_code)
+                    : ChartCategory::expense((string) $row->account_code),
             ];
         }
 

@@ -10,6 +10,7 @@ use App\Domains\Projects\Enums\ProjectStatus;
 use App\Domains\Projects\Models\InvoiceProject;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Models\ProjectShare;
+use App\Support\ChartCategory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Inertia\Testing\AssertableInertia;
@@ -67,6 +68,14 @@ class DashboardOverviewTest extends TestCase
     public function test_the_month_view_wants_a_month(): void
     {
         $this->actAsOrg()->getJson('/dashboard/month?month=september')->assertUnprocessable();
+    }
+
+    public function test_the_month_view_names_the_chart_categories(): void
+    {
+        $this->actAsOrg()->getJson('/dashboard/month?month=2026-11')
+            ->assertOk()
+            ->assertJsonPath('categories.revenue', ChartCategory::REVENUE)
+            ->assertJsonPath('categories.expenses', ChartCategory::EXPENSES);
     }
 
     public function test_people_earn_by_the_day_of_payment_and_by_due_day(): void

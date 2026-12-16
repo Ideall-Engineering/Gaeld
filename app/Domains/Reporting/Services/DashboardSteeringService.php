@@ -198,6 +198,7 @@ class DashboardSteeringService
             'fixed' => in_array($row['source'], self::FIXED, true),
             'label' => $row['label'] ?? null,
             'account' => $row['account'] ?? null,
+            'category' => ChartCategory::expense($row['account'] ?? null, $row['source'] ?? null),
             'person' => isset($row['employee_id']) ? ($names[$row['employee_id']] ?? null) : null,
             'block' => isset($row['block']) ? ($blocks[$row['block']] ?? null) : null,
             'amount' => (string) $row['amount'],
