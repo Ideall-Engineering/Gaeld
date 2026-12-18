@@ -34,7 +34,7 @@ class GeneralCostsService
      *     lines: array<int, array{block_id: int, amount: string, at_jobs: string, at_people: array<string, string>, at_acquisitions: string, at_assets: string, in_block: string}>,
      *     blocks: array<int, string>,
      *     people: array<string, string>,
-     *     people_lines: list<array{employee_id: string, journal_entry_id: int, amount: string}>,
+     *     people_lines: list<array{employee_id: string, journal_entry_id: string, amount: string}>,
      *     general_elsewhere: string,
      * }
      *
@@ -157,7 +157,7 @@ class GeneralCostsService
                 if ($toPerson) {
                     $atPeople[$allocation->employee_id] = Money::add($atPeople[$allocation->employee_id] ?? '0.00', $part);
                     $result['people'][$allocation->employee_id] = Money::add($result['people'][$allocation->employee_id] ?? '0.00', $part);
-                    $result['people_lines'][] = ['employee_id' => (string) $allocation->employee_id, 'journal_entry_id' => (int) $line->journal_entry_id, 'amount' => $part];
+                    $result['people_lines'][] = ['employee_id' => (string) $allocation->employee_id, 'journal_entry_id' => (string) $line->journal_entry_id, 'amount' => $part];
                 }
                 if ($project === $general && ($block !== null || $toPerson)) {
                     $result['general_elsewhere'] = Money::add($result['general_elsewhere'], $isCost ? Money::negate($part) : $part);

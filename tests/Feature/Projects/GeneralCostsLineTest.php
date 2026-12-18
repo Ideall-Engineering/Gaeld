@@ -10,6 +10,7 @@ use App\Domains\Projects\DTOs\LineAllocationData;
 use App\Domains\Projects\Models\BudgetGroup;
 use App\Domains\Projects\Services\AcquisitionService;
 use App\Domains\Projects\Services\GeneralCostsService;
+use App\Domains\Reporting\Services\DashboardSteeringService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 use Tests\Traits\BuildsPostedJournalEntries;
@@ -81,6 +82,25 @@ class GeneralCostsLineTest extends TestCase
 
         $this->assertArrayNotHasKey($this->anna->id, $people);
         $this->assertSame('15.00', $people[$this->ben->id] ?? null);
+    }
+
+    public function test_person_lines_name_the_receipt_by_its_uuid(): void
+    {
+        $entry = $this->book('LIC', 'Licence', [
+            new JournalLineData(accountId: (string) $this->software->id, debit: '25.00', credit: '0', allocations: [new LineAllocationData(projectId: null, employeeId: $this->ben->id)]),
+            $this->line($this->bank, '0', '25.00'),
+        ]);
+
+        $this->assertSame([
+            ['employee_id' => (string) $this->ben->id, 'journal_entry_id' => (string) $entry->id, 'amount' => '25.00'],
+        ], $this->costs()['people_lines']);
+
+        // The person page lists the receipt by name, not a broken lookup.
+        $costs = app(DashboardSteeringService::class)->forYear($this->organization->id, 2026)['costs'];
+        $assigned = array_values(array_filter($costs, fn (array $c) => $c['key'] === 'assigned-'.$entry->id));
+        $this->assertCount(1, $assigned);
+        $this->assertSame('Licence', $assigned[0]['label']);
+        $this->assertSame('25.00', $assigned[0]['parts'][$this->ben->id] ?? null);
     }
 
     public function test_articles_without_line_count_as_before(): void
