@@ -2,8 +2,12 @@
 
 namespace App\Domains\Reporting\Services;
 
+use App\Domains\Accounting\Models\JournalEntry;
 use App\Domains\Invoicing\Enums\InvoiceType;
+use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\Project;
+use App\Domains\Projects\Services\AcquisitionService;
+use App\Domains\Projects\Services\GeneralCostsService;
 use App\Domains\Projects\Services\SteeringService;
 use App\Support\ChartCategory;
 use App\Support\Money;
@@ -31,7 +35,10 @@ class DashboardSteeringService
         'vat' => ['vat'],
     ];
 
-    public function __construct(private readonly SteeringService $steering) {}
+    public function __construct(
+        private readonly SteeringService $steering,
+        private readonly GeneralCostsService $generalCosts,
+    ) {}
 
     /**
      * @return array<string, mixed>
@@ -39,7 +46,7 @@ class DashboardSteeringService
     public function forYear(string $organizationId, int $year): array
     {
         return Cache::tags(["org:{$organizationId}:dashboard"])->remember(
-            "dashboard_steering:v2:{$organizationId}:{$year}",
+            "dashboard_steering:v3:{$organizationId}:{$year}",
             300,
             fn () => $this->compute($organizationId, $year),
         );
@@ -58,13 +65,20 @@ class DashboardSteeringService
         $blocks = array_column(array_map(fn (array $b) => ['id' => $b['id'] ?? null, 'name' => $b['name'] ?? ''], $data['blocks'] ?? []), 'name', 'id');
 
         $months = $this->steering->monthsByPerson($organizationId, $year, $openPayments, $openInvoices, $today);
+        $dates = $this->jobDates($organizationId, $data['people'], $openInvoices);
+        $costs = $this->costs($organizationId, $year, $data);
+        $people = $this->withCosts($this->people($data['people'], $months, $dates, $today), $costs);
 
         return [
             'year' => $year,
             'income' => $this->income($openPayments, $data['pending_payments'] ?? [], $openInvoices, $year, $today),
             'expenses' => $this->expenses($data['expected_expenses'] ?? null, $names, $blocks),
             'result' => $this->result($data['year_result'] ?? null),
-            'people' => $this->people($data['people'], $months, $this->jobDates($organizationId, $data['people'])),
+            'people' => $people,
+            // The person page: every job by who worked on it, every cost by
+            // who bears it.
+            'work' => $this->work($people),
+            'costs' => $costs,
             'forecast' => array_map(fn (array $m) => [
                 'key' => (string) $m['key'],
                 'income' => (string) $m['income'],
@@ -246,12 +260,15 @@ class DashboardSteeringService
      * the last invoice and payment day and the customer.
      *
      * @param  array<string, mixed>  $job
-     * @param  array{customer?: string|null, invoiced_on?: string|null, paid_on?: string|null}  $dates
+     * @param  array{customer?: string|null, invoiced_on?: string|null, paid_on?: string|null, due_on?: string|null}  $dates
      * @return array<string, mixed>
      */
-    private function job(array $job, array $dates): array
+    private function job(array $job, array $dates, Carbon $today): array
     {
-        $part = (string) $job['part'];
+        // The worth of the job before its own costs: those are shown with
+        // the expenses the person bears.
+        $costs = (string) ($job['cost_part'] ?? '0.00');
+        $part = Money::add((string) $job['part'], $costs);
         $notInvoiced = (string) ($job['rest_part'] ?? '0.00');
         $open = (string) ($job['open_part'] ?? '0.00');
         $invoiced = Money::subtract($part, $notInvoiced);
@@ -262,6 +279,7 @@ class DashboardSteeringService
             Money::isPositive($open) || Money::isPositive($notInvoiced) => 'invoiced',
             default => 'paid',
         };
+        $due = $dates['due_on'] ?? null;
 
         return [
             'id' => $job['id'],
@@ -273,25 +291,29 @@ class DashboardSteeringService
             'billing' => $job['billing'] ?? null,
             'share' => (string) $job['share'],
             'part' => $part,
+            'costs' => $costs,
             'invoiced' => $invoiced,
             'paid' => $paid,
             'open' => Money::add($open, $notInvoiced),
             'customer' => $dates['customer'] ?? null,
             'invoiced_on' => $dates['invoiced_on'] ?? null,
             'paid_on' => $dates['paid_on'] ?? null,
+            'due_on' => $due,
+            'overdue' => $due !== null && Money::isPositive($open) && Carbon::parse($due)->lessThan($today),
             'booked' => (bool) $job['booked'],
             'general' => (bool) ($job['general'] ?? false),
         ];
     }
 
     /**
-     * The customer, the last invoice day and the last payment day of every
-     * job a person worked on, in three queries.
+     * The customer, the last invoice day, the last payment day and the
+     * first due day of what is still open of every job a person worked on.
      *
      * @param  list<array<string, mixed>>  $people
-     * @return array<int, array{customer: string|null, invoiced_on: string|null, paid_on: string|null}>
+     * @param  list<array<string, mixed>>  $openInvoices
+     * @return array<int, array{customer: string|null, invoiced_on: string|null, paid_on: string|null, due_on: string|null}>
      */
-    private function jobDates(string $organizationId, array $people): array
+    private function jobDates(string $organizationId, array $people, array $openInvoices): array
     {
         $ids = array_values(array_unique(array_map(
             fn (array $job) => (int) $job['id'],
@@ -327,12 +349,22 @@ class DashboardSteeringService
             ->get()
             ->mapWithKeys(fn (Project $project) => [$project->id => $project->contact?->name]);
 
+        $due = [];
+        foreach ($openInvoices as $invoice) {
+            $jobId = $invoice['job_id'] ?? null;
+            $day = $invoice['due_date'] ?? null;
+            if ($jobId !== null && $day !== null && (! isset($due[$jobId]) || $day < $due[$jobId])) {
+                $due[$jobId] = (string) $day;
+            }
+        }
+
         $out = [];
         foreach ($ids as $id) {
             $out[$id] = [
                 'customer' => $customers[$id] ?? null,
                 'invoiced_on' => isset($invoiced[$id]) ? substr((string) $invoiced[$id], 0, 10) : null,
                 'paid_on' => isset($paid[$id]) ? substr((string) $paid[$id], 0, 10) : null,
+                'due_on' => $due[$id] ?? null,
             ];
         }
 
@@ -345,10 +377,10 @@ class DashboardSteeringService
      *
      * @param  list<array<string, mixed>>  $people
      * @param  array<string, array{booked: array<int, string>, expected: array<int, string>}>  $months
-     * @param  array<int, array{customer?: string|null, invoiced_on?: string|null, paid_on?: string|null}>  $dates
+     * @param  array<int, array{customer?: string|null, invoiced_on?: string|null, paid_on?: string|null, due_on?: string|null}>  $dates
      * @return list<array<string, mixed>>
      */
-    private function people(array $people, array $months, array $dates): array
+    private function people(array $people, array $months, array $dates, Carbon $today): array
     {
         $out = [];
         foreach ($people as $person) {
@@ -365,7 +397,11 @@ class DashboardSteeringService
                 continue;
             }
 
-            $jobs = array_map(fn (array $job) => $this->job($job, $dates[(int) $job['id']] ?? []), $person['jobs'] ?? []);
+            // Internal and lost jobs are costs borne together, not work.
+            $jobs = array_map(
+                fn (array $job) => $this->job($job, $dates[(int) $job['id']] ?? [], $today),
+                array_values(array_filter($person['jobs'] ?? [], fn (array $job) => ! ($job['general'] ?? false))),
+            );
             $total = fn (string $field) => array_reduce($jobs, fn (string $sum, array $job) => Money::add($sum, (string) $job[$field]), '0.00');
             $worked = $total('part');
             $invoiced = $total('invoiced');
@@ -393,11 +429,201 @@ class DashboardSteeringService
                 'invoiced_open' => Money::subtract($invoiced, $paid),
                 'not_invoiced' => Money::subtract($worked, $invoiced),
                 'other_drawn' => Money::add((string) $person['acquisitions'], (string) $person['assigned_costs']),
+                'settlements' => (string) ($person['settlements'] ?? '0.00'),
                 'jobs' => $jobs,
             ];
         }
 
         return $out;
+    }
+
+    /**
+     * Every job anyone worked on, once, with each person's part: worked on
+     * together when more than one person has a part in it.
+     *
+     * @param  list<array<string, mixed>>  $people
+     * @return list<array<string, mixed>>
+     */
+    private function work(array $people): array
+    {
+        $jobs = [];
+        foreach ($people as $person) {
+            foreach ($person['jobs'] as $job) {
+                $id = (int) $job['id'];
+                $jobs[$id] ??= [
+                    'id' => $id,
+                    'code' => $job['code'],
+                    'name' => $job['name'],
+                    'customer' => $job['customer'],
+                    'invoiced_on' => $job['invoiced_on'],
+                    'paid_on' => $job['paid_on'],
+                    'due_on' => $job['due_on'],
+                    'total' => '0.00',
+                    'invoiced' => '0.00',
+                    'paid' => '0.00',
+                    'open' => '0.00',
+                    'parts' => [],
+                    'shares' => [],
+                ];
+                $jobs[$id]['parts'][$person['employee_id']] = $job['part'];
+                $jobs[$id]['shares'][$person['employee_id']] = $job['share'];
+                foreach (['total' => 'part', 'invoiced' => 'invoiced', 'paid' => 'paid', 'open' => 'open'] as $to => $from) {
+                    $jobs[$id][$to] = Money::add($jobs[$id][$to], (string) $job[$from]);
+                }
+            }
+        }
+
+        $out = [];
+        foreach ($jobs as $job) {
+            $notInvoiced = Money::subtract($job['total'], $job['invoiced']);
+            $owing = Money::subtract($job['invoiced'], $job['paid']);
+            $job['state'] = match (true) {
+                Money::isPositive($notInvoiced) && ! Money::isPositive($job['invoiced']) => 'working',
+                Money::isPositive($owing) || Money::isPositive($notInvoiced) => 'invoiced',
+                default => 'paid',
+            };
+            $job['overdue'] = $job['due_on'] !== null && Money::isPositive($owing) && $job['due_on'] < now()->toDateString();
+            $job['shared'] = count(array_filter($job['parts'], fn (string $part) => Money::compare($part, '0') !== 0)) > 1;
+            $out[] = $job;
+        }
+        usort($out, fn (array $a, array $b) => [$b['invoiced_on'] ?? '', $a['code']] <=> [$a['invoiced_on'] ?? '', $b['code']]);
+
+        return $out;
+    }
+
+    /**
+     * Every cost of the year by who bears it, salaries aside: the cost
+     * blocks and internal jobs by their key, and per person the costs of
+     * their jobs, their acquisitions and the costs assigned to them. Amounts
+     * are net and positive for a cost.
+     *
+     * @param  array<string, mixed>  $data  result of {@see SteeringService::forYear()}
+     * @return list<array<string, mixed>>
+     */
+    private function costs(string $organizationId, int $year, array $data): array
+    {
+        $items = [];
+        $add = function (array $item) use (&$items): void {
+            $parts = array_filter($item['parts'], fn (string $part) => Money::compare($part, '0') !== 0);
+            if ($parts === []) {
+                return;
+            }
+            $items[] = [
+                'note' => null,
+                ...$item,
+                'parts' => $parts,
+                'total' => array_reduce($parts, fn (string $sum, string $part) => Money::add($sum, $part), '0.00'),
+                'shared' => count($parts) > 1,
+            ];
+        };
+
+        // Cost blocks: booked so far, and what the year still expects.
+        foreach ($data['blocks'] ?? [] as $block) {
+            $booked = [];
+            $rest = [];
+            foreach ($block['people'] ?? [] as $id => $person) {
+                $booked[$id] = Money::negate((string) $person['burden']);
+                $rest[$id] = Money::subtract(Money::negate((string) $person['expected_effect']), $booked[$id]);
+            }
+            $base = ['kind' => 'running', 'label' => (string) $block['name'], 'date' => null, 'href' => '/projects/plan?year='.$year];
+            $add([...$base, 'key' => 'block-'.$block['id'], 'payment' => 'paid', 'parts' => $booked]);
+            $add([...$base, 'key' => 'block-'.$block['id'].'-rest', 'payment' => 'expected', 'parts' => $rest]);
+        }
+
+        // Internal and lost jobs, and the costs booked on customer jobs.
+        $general = [];
+        $jobCosts = [];
+        foreach ($data['people'] as $person) {
+            foreach ($person['jobs'] ?? [] as $job) {
+                $id = (int) $job['id'];
+                $label = trim($job['code'].' '.$job['name']);
+                if ($job['general'] ?? false) {
+                    $general[$id] ??= ['key' => 'general-'.$id, 'kind' => 'running', 'label' => $label, 'date' => null, 'payment' => 'paid', 'href' => '/projects/'.$id.'/report', 'parts' => []];
+                    $general[$id]['parts'][$person['employee_id']] = Money::negate((string) $job['part']);
+                } else {
+                    $jobCosts[$id] ??= ['key' => 'job-'.$id, 'kind' => 'jobs', 'label' => $label, 'date' => null, 'payment' => 'paid', 'href' => '/projects/'.$id.'/report', 'parts' => []];
+                    $jobCosts[$id]['parts'][$person['employee_id']] = (string) ($job['cost_part'] ?? '0.00');
+                }
+            }
+        }
+        array_map($add, array_values($general));
+        array_map($add, array_values($jobCosts));
+
+        // Acquisitions: open until the receipt is booked.
+        Acquisition::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->whereBetween('purchased_on', ["{$year}-01-01", "{$year}-12-31"])
+            ->with('people')
+            ->orderBy('purchased_on')
+            ->orderBy('id')
+            ->get()
+            ->each(fn (Acquisition $article) => $add([
+                'key' => 'acquisition-'.$article->id,
+                'kind' => 'acquisitions',
+                'label' => (string) $article->item,
+                'note' => $article->supplier,
+                'date' => $article->purchased_on->toDateString(),
+                'payment' => $article->journal_entry_id !== null ? 'paid' : 'open',
+                'href' => '/projects/acquisitions?year='.$year,
+                'parts' => AcquisitionService::charges($article),
+            ]));
+
+        // Costs booked and assigned to a person, per receipt.
+        $assigned = [];
+        foreach ($this->generalCosts->forPeriod($organizationId, $year, "{$year}-01-01", "{$year}-12-31")['people_lines'] as $line) {
+            $entry = $line['journal_entry_id'];
+            $assigned[$entry][$line['employee_id']] = Money::add($assigned[$entry][$line['employee_id']] ?? '0.00', $line['amount']);
+        }
+        if ($assigned !== []) {
+            $entries = JournalEntry::withoutGlobalScopes()->whereIn('id', array_keys($assigned))->get(['id', 'date', 'reference', 'description'])->keyBy('id');
+            foreach ($assigned as $entryId => $parts) {
+                $entry = $entries->get($entryId);
+                $add([
+                    'key' => 'assigned-'.$entryId,
+                    'kind' => 'assigned',
+                    'label' => (string) ($entry?->description ?: $entry?->reference ?: '#'.$entryId),
+                    'date' => $entry?->date?->toDateString(),
+                    'payment' => 'paid',
+                    'href' => '/accounting/journal-entries/'.$entryId,
+                    'parts' => $parts,
+                ]);
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Each person's part of the costs borne together and of their own,
+     * which the person page takes off what they worked on.
+     *
+     * @param  list<array<string, mixed>>  $people
+     * @param  list<array<string, mixed>>  $costs
+     * @return list<array<string, mixed>>
+     */
+    private function withCosts(array $people, array $costs): array
+    {
+        foreach ($people as &$person) {
+            $id = $person['employee_id'];
+            $shared = '0.00';
+            $own = '0.00';
+            foreach ($costs as $item) {
+                $part = $item['parts'][$id] ?? null;
+                if ($part === null) {
+                    continue;
+                }
+                if ($item['shared']) {
+                    $shared = Money::add($shared, $part);
+                } else {
+                    $own = Money::add($own, $part);
+                }
+            }
+            $person['shared_costs'] = $shared;
+            $person['own_costs'] = $own;
+        }
+        unset($person);
+
+        return $people;
     }
 
     /**

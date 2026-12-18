@@ -3,29 +3,29 @@ import { computed, ref } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
 import AppLayout from '@/Components/AppLayout.vue'
 import Card from '@/Components/UI/Card.vue'
-import CardHeader from '@/Components/UI/CardHeader.vue'
-import CardTitle from '@/Components/UI/CardTitle.vue'
-import CardDescription from '@/Components/UI/CardDescription.vue'
 import CardContent from '@/Components/UI/CardContent.vue'
+import MultiFilter from '@/Components/Dashboard/MultiFilter.vue'
+import PersonSplitCard from '@/Components/Dashboard/PersonSplitCard.vue'
 import { useFormatters } from '@/lib/useFormatters'
 import { useTranslations } from '@/lib/useTranslations'
-import { ArrowLeft } from 'lucide-vue-next'
+import { ArrowLeft, X } from 'lucide-vue-next'
 
 /**
- * One person on a page of their own: what they worked on and how much of it
- * is invoiced and paid, what they drew as salary or otherwise, and their
- * jobs with dates and filters.
+ * One person on a page of their own, for the year taken over from the
+ * dashboard: what everyone worked on, what costs each bears, and an
+ * overview of the person with their play.
  */
 const props = defineProps({
   year: { type: Number, required: true },
   currentYear: { type: Number, required: true },
   person: { type: Object, required: true },
   people: { type: Array, default: () => [] },
-  month: { type: String, default: null },
+  work: { type: Array, default: () => [] },
+  costs: { type: Array, default: () => [] },
 })
 
 const { t } = useTranslations()
-const { formatCurrency, formatDate } = useFormatters()
+const { formatCurrency } = useFormatters()
 
 function num(value) {
   const n = Number(value)
@@ -47,232 +47,365 @@ function changeYear(event) {
   router.get(url(props.person.employee_id, event.target.value))
 }
 
-// ── Worked on, split by how far it got ───────────────────────────────
+const period = computed(() => t('dash_pp_year', { year: props.year }))
+const current = computed(() => String(props.person.employee_id))
 
-const worked = computed(() => num(props.person.worked))
-const workedParts = computed(() => [
-  { key: 'paid', label: t('dash_pp_paid'), amount: num(props.person.paid), color: 'bg-green-600' },
-  { key: 'invoiced', label: t('dash_pp_invoiced_open'), amount: num(props.person.invoiced_open), color: 'bg-amber-500' },
-  { key: 'open', label: t('dash_pp_not_invoiced'), amount: num(props.person.not_invoiced), color: 'bg-zinc-300 dark:bg-zinc-600' },
-])
-function width(amount) {
-  return worked.value > 0 ? `${Math.max(0, (amount / worked.value) * 100)}%` : '0%'
+// Colours: light for what is shared, darker per person.
+const EARNED = { shared: '#86efac', people: ['#16a34a', '#166534', '#0d9488', '#4d7c0f'] }
+const SPENT = { shared: '#fca5a5', people: ['#dc2626', '#7f1d1d', '#ea580c', '#be123c'] }
+
+function day(date) {
+  if (!date) return ''
+  const [, m, d] = String(date).slice(0, 10).split('-')
+  return `${d}.${m}.`
 }
 
-// ── Jobs ─────────────────────────────────────────────────────────────
-
-const state = ref('all')
-const period = ref(props.month ? 'month' : 'year')
-const monthPicked = ref(props.month ?? `${props.year}-${String(new Date().getMonth() + 1).padStart(2, '0')}`)
-const dateBy = ref(props.month ? 'paid' : 'invoiced')
-const customer = ref('')
-const search = ref('')
-const overdueOnly = ref(false)
-
-const customers = computed(() => [...new Set((props.person.jobs ?? []).map((j) => j.customer).filter(Boolean))].sort())
-const months = computed(() => Array.from({ length: 12 }, (_, i) => `${props.year}-${String(i + 1).padStart(2, '0')}`))
-
-function dateOf(job) {
-  return dateBy.value === 'paid' ? job.paid_on : job.invoiced_on
+/** "50 / 50": each person's part of an item, in the order of the columns. */
+function split(parts) {
+  const total = Object.values(parts).reduce((s, v) => s + num(v), 0)
+  if (!total) return ''
+  return props.people.filter((p) => num(parts[p.employee_id]) !== 0).map((p) => Math.round((num(parts[p.employee_id]) / total) * 100)).join(' / ')
 }
 
-const today = new Date().toISOString().slice(0, 10)
-function isOverdue(job) {
-  return job.state === 'invoiced' && num(job.invoiced) > num(job.paid) && job.invoiced_on && job.invoiced_on < addDays(today, -30)
+function onlyOwner(parts) {
+  const ids = Object.keys(parts).filter((id) => num(parts[id]) !== 0)
+  return ids.length === 1 ? ids[0] : null
 }
-function addDays(day, n) {
-  const d = new Date(day)
-  d.setDate(d.getDate() + n)
-  return d.toISOString().slice(0, 10)
+
+const segmentClass = (active) => ['rounded-md px-2.5 py-1', active ? 'bg-[hsl(var(--foreground))] text-[hsl(var(--background))]' : 'text-[hsl(var(--foreground))]']
+const inputClass = 'min-w-44 max-w-64 flex-1 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2.5 py-1 text-xs'
+
+// ── Erarbeitet: wer hat was erarbeitet ───────────────────────────────
+
+const workFrom = ref('all')
+const workStates = ref([])
+const workCustomers = ref([])
+const workSearch = ref('')
+
+const stateOptions = computed(() => ['working', 'invoiced', 'paid', 'overdue'].map((v) => ({ value: v, label: t('dash_pp_state_' + v) })))
+const customerOptions = computed(() => [...new Set(props.work.map((j) => j.customer).filter(Boolean))].sort().map((c) => ({ value: c, label: c })))
+
+function matchesFrom(parts, shared, from) {
+  if (from === 'all') return true
+  if (from === 'shared') return shared
+  return !shared && onlyOwner(parts) === from
 }
 
 const jobs = computed(() => {
-  const q = search.value.trim().toLowerCase()
-  return (props.person.jobs ?? [])
-    .filter((j) => state.value === 'all' || j.state === state.value)
-    .filter((j) => period.value !== 'month' || (dateOf(j) ?? '').startsWith(monthPicked.value))
-    .filter((j) => !customer.value || j.customer === customer.value)
-    .filter((j) => !overdueOnly.value || isOverdue(j))
+  const q = workSearch.value.trim().toLowerCase()
+  return props.work
+    .filter((j) => matchesFrom(j.parts, j.shared, workFrom.value))
+    .filter((j) => !workStates.value.length || workStates.value.some((s) => (s === 'overdue' ? j.overdue : j.state === s)))
+    .filter((j) => !workCustomers.value.length || workCustomers.value.includes(j.customer))
     .filter((j) => !q || [j.code, j.name, j.customer].filter(Boolean).join(' ').toLowerCase().includes(q))
-    .slice()
-    .sort((a, b) => (dateOf(b) ?? '9999').localeCompare(dateOf(a) ?? '9999'))
 })
 
-const totals = computed(() => ['part', 'invoiced', 'paid', 'open'].reduce((sum, field) => {
-  sum[field] = jobs.value.reduce((s, j) => s + num(j[field]), 0)
-  return sum
-}, {}))
-
-const stateClass = {
-  paid: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
-  invoiced: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
-  working: 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
+const badgeClass = {
+  paid: 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300',
+  invoiced: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300',
+  open: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300',
+  overdue: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
+  working: 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
+  expected: 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
 }
 
-const selectClass = 'rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-1 text-xs'
+function jobItem(j) {
+  const notes = []
+  if (j.shared) notes.push(split(j.parts))
+  if (j.state === 'working') notes.push(t('dash_pp_no_invoice'))
+  else if (j.invoiced_on) notes.push(t('dash_pp_invoice_on', { date: day(j.invoiced_on) }))
+  if (j.state === 'paid' && j.paid_on) notes.push(t('dash_pp_paid_on', { date: day(j.paid_on) }))
+  if (j.state === 'invoiced' && j.due_on) notes.push(t('dash_pp_due_on', { date: day(j.due_on) }))
+  const state = j.overdue ? 'overdue' : j.state
+  return {
+    key: `job-${j.id}`,
+    label: [j.code, j.name, j.customer].filter(Boolean).join(' '),
+    href: `/projects/${j.id}/report`,
+    badge: t('dash_pp_badge_' + state),
+    badgeClass: badgeClass[state],
+    note: notes.filter(Boolean).join(' · '),
+    total: j.total,
+    parts: j.parts,
+  }
+}
+
+const workGroups = computed(() => [
+  {
+    key: 'shared',
+    label: t('dash_pp_work_shared'),
+    short: t('dash_pp_short_shared'),
+    desc: t(props.people.length === 2 ? 'dash_pp_work_shared_desc_two' : 'dash_pp_work_shared_desc'),
+    color: EARNED.shared,
+    items: jobs.value.filter((j) => j.shared).map(jobItem),
+  },
+  ...props.people.map((p, i) => ({
+    key: String(p.employee_id),
+    label: t('dash_pp_work_by', { name: p.name }),
+    short: p.name,
+    desc: t('dash_pp_work_by_desc', { name: p.name }),
+    color: EARNED.people[i % EARNED.people.length],
+    items: jobs.value.filter((j) => !j.shared && onlyOwner(j.parts) === String(p.employee_id)).map(jobItem),
+  })),
+])
+
+// ── Ausgaben: wer trägt was ──────────────────────────────────────────
+
+const costBy = ref('all')
+const costKinds = ref([])
+const costPayments = ref([])
+const costSearch = ref('')
+
+const kindOptions = computed(() => ['jobs', 'acquisitions', 'running', 'assigned'].map((v) => ({ value: v, label: t('dash_pp_kind_' + v) })))
+const paymentOptions = computed(() => ['open', 'paid', 'expected'].map((v) => ({ value: v, label: t('dash_pp_payment_' + v) })))
+
+const costItems = computed(() => {
+  const q = costSearch.value.trim().toLowerCase()
+  return props.costs
+    .filter((c) => matchesFrom(c.parts, c.shared, costBy.value))
+    .filter((c) => !costKinds.value.length || costKinds.value.includes(c.kind))
+    .filter((c) => !costPayments.value.length || costPayments.value.includes(c.payment))
+    .filter((c) => !q || [c.label, c.note].filter(Boolean).join(' ').toLowerCase().includes(q))
+})
+
+function costItem(c) {
+  const notes = [t('dash_pp_kind_one_' + c.kind)]
+  if (c.shared) notes.push(split(c.parts))
+  if (c.note) notes.push(c.note)
+  if (c.date) notes.push(t('dash_pp_receipt_on', { date: day(c.date) }))
+  if (c.payment === 'expected') notes.push(t('dash_pp_still_expected'))
+  return {
+    key: c.key,
+    label: c.label,
+    href: c.href,
+    badge: t('dash_pp_badge_' + c.payment),
+    badgeClass: badgeClass[c.payment],
+    note: notes.join(' · '),
+    total: c.total,
+    parts: c.parts,
+  }
+}
+
+const costGroups = computed(() => [
+  {
+    key: 'shared',
+    label: t('dash_pp_cost_shared'),
+    short: t('dash_pp_short_shared'),
+    desc: t('dash_pp_cost_shared_desc'),
+    color: SPENT.shared,
+    items: costItems.value.filter((c) => c.shared).map(costItem),
+  },
+  ...props.people.map((p, i) => ({
+    key: String(p.employee_id),
+    label: t('dash_pp_cost_by', { name: p.name }),
+    short: p.name,
+    desc: t('dash_pp_cost_by_desc', { name: p.name }),
+    color: SPENT.people[i % SPENT.people.length],
+    items: costItems.value.filter((c) => !c.shared && onlyOwner(c.parts) === String(p.employee_id)).map(costItem),
+  })),
+])
+
+// Active filters as tags with × to remove.
+function tags(defs) {
+  return defs.flatMap(({ model, options }) => model.value.map((v) => ({
+    key: `${v}`,
+    label: options.find((o) => o.value === v)?.label ?? v,
+    remove: () => { model.value = model.value.filter((x) => x !== v) },
+  })))
+}
+const workTags = computed(() => tags([{ model: workStates, options: stateOptions.value }, { model: workCustomers, options: customerOptions.value }]))
+const costTags = computed(() => tags([{ model: costKinds, options: kindOptions.value }, { model: costPayments, options: paymentOptions.value }]))
+
+// ── Übersicht ────────────────────────────────────────────────────────
+
+const worked = computed(() => num(props.person.worked))
+const workedParts = computed(() => [
+  { key: 'paid', label: t('dash_pp_paid'), amount: num(props.person.paid), color: '#16a34a' },
+  { key: 'invoiced', label: t('dash_pp_invoiced_open'), amount: num(props.person.invoiced_open), color: '#f59e0b' },
+  { key: 'open', label: t('dash_pp_not_invoiced'), amount: num(props.person.not_invoiced), color: '#d4d4d8' },
+])
+const salary = computed(() => num(props.person.planned_items))
+const ownCosts = computed(() => num(props.person.own_costs))
+const drawn = computed(() => salary.value + ownCosts.value)
+const drawnParts = computed(() => [
+  { key: 'salary', amount: salary.value, color: '#2563eb' },
+  { key: 'other', amount: ownCosts.value, color: '#93c5fd' },
+])
+function width(amount, of) {
+  return of > 0 ? `${Math.max(0, (amount / of) * 100)}%` : '0%'
+}
+const initial = computed(() => (props.person.name ?? '?').trim().charAt(0).toUpperCase())
+const label = 'text-xs font-semibold uppercase tracking-wide text-[hsl(var(--muted-foreground))]'
 </script>
 
 <template>
   <AppLayout :title="person.name">
-    <div class="mb-6 flex flex-wrap items-center gap-3">
+    <div class="mb-5 flex flex-wrap items-center gap-3">
       <Link :href="`/dashboard?year=${year}`" class="inline-flex items-center gap-1 text-sm text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]">
         <ArrowLeft class="h-4 w-4" /> {{ t('dashboard') }}
       </Link>
-      <h1 class="text-2xl font-bold">{{ person.name }}</h1>
-      <div v-if="people.length > 1" class="inline-flex rounded-lg bg-[hsl(var(--muted))] p-0.5 text-xs font-semibold">
-        <Link
-          v-for="p in people"
-          :key="p.employee_id"
-          :href="url(p.employee_id)"
-          :class="['rounded-md px-3 py-1', p.employee_id === person.employee_id ? 'bg-[hsl(var(--foreground))] text-[hsl(var(--background))]' : '']"
-        >{{ p.name }}</Link>
-      </div>
-      <select :value="year" :class="[selectClass, 'ml-auto text-sm']" :aria-label="t('dash_year')" @change="changeYear">
-        <option v-for="y in years" :key="y" :value="y">{{ y }}</option>
+      <select
+        :value="year"
+        class="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-1 text-sm font-semibold"
+        :aria-label="t('dash_year')"
+        @change="changeYear"
+      >
+        <option v-for="y in years" :key="y" :value="y">{{ t('dash_pp_year', { year: y }) }}</option>
       </select>
+      <span class="text-xs text-[hsl(var(--muted-foreground))]">{{ t('dash_pp_year_hint') }}</span>
     </div>
 
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle>{{ t('dash_pp_worked_title') }}</CardTitle>
-          <CardDescription>{{ t('dash_pp_worked_desc') }}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div class="flex items-baseline justify-between">
-            <span>{{ t('dash_pp_worked') }}</span>
-            <strong class="text-xl tabular-nums">{{ formatCurrency(person.worked) }}</strong>
-          </div>
-          <div class="my-3 flex h-2.5 overflow-hidden rounded-full bg-[hsl(var(--muted))]">
-            <div v-for="p in workedParts" :key="p.key" :class="p.color" :style="{ width: width(p.amount) }" />
-          </div>
-          <dl class="space-y-1 text-sm">
-            <div v-for="p in workedParts" :key="p.key" class="flex justify-between gap-2">
-              <dt class="inline-flex items-center gap-2"><span :class="['inline-block h-2.5 w-2.5 rounded-sm', p.color]" />{{ p.label }}</dt>
-              <dd class="tabular-nums">{{ formatCurrency(p.amount) }}</dd>
+    <div class="flex flex-col gap-5">
+      <PersonSplitCard
+        :title="t('dash_pp_work_title')"
+        :period="period"
+        :total-label="t('dash_pp_work_total')"
+        :groups="workGroups"
+        :people="people"
+        :current="current"
+        :hint="t('dash_pp_work_hint')"
+      >
+        <template #filters>
+          <div class="flex flex-col gap-1.5">
+            <div class="flex flex-wrap items-center gap-2.5 text-xs">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[hsl(var(--muted-foreground))]">{{ t('dash_pp_from') }}</span>
+                <div class="inline-flex gap-0.5 rounded-lg bg-[hsl(var(--muted))] p-0.5 font-semibold">
+                  <button type="button" :class="segmentClass(workFrom === 'all')" @click="workFrom = 'all'">{{ t('dash_pp_filter_all_short') }}</button>
+                  <button type="button" :class="segmentClass(workFrom === 'shared')" @click="workFrom = 'shared'">{{ t('dash_pp_short_shared_cap') }}</button>
+                  <button v-for="p in people" :key="p.employee_id" type="button" :class="segmentClass(workFrom === String(p.employee_id))" @click="workFrom = String(p.employee_id)">{{ p.name }}</button>
+                </div>
+              </div>
+              <MultiFilter v-model="workStates" :label="t('dash_pp_col_state')" :options="stateOptions" />
+              <MultiFilter v-if="customerOptions.length" v-model="workCustomers" :label="t('dash_pp_customer')" :options="customerOptions" />
+              <input v-model="workSearch" type="search" :placeholder="t('dash_pp_search')" :class="inputClass" />
             </div>
-          </dl>
+            <div v-if="workTags.length" class="flex flex-wrap gap-1.5 text-xs">
+              <span v-for="tag in workTags" :key="tag.key" class="inline-flex items-center gap-1 rounded bg-[hsl(var(--muted))] px-1.5 py-0.5">
+                {{ tag.label }}
+                <button type="button" :aria-label="t('remove')" @click="tag.remove()"><X class="h-3 w-3" /></button>
+              </span>
+            </div>
+          </div>
+        </template>
+      </PersonSplitCard>
+
+      <PersonSplitCard
+        :title="t('dash_pp_cost_title')"
+        :period="period"
+        :total-label="t('dash_pp_cost_total')"
+        :groups="costGroups"
+        :people="people"
+        :current="current"
+        :hint="t('dash_pp_cost_hint', { name: person.name })"
+      >
+        <template #filters>
+          <div class="flex flex-col gap-1.5">
+            <div class="flex flex-wrap items-center gap-2.5 text-xs">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[hsl(var(--muted-foreground))]">{{ t('dash_pp_borne_by') }}</span>
+                <div class="inline-flex gap-0.5 rounded-lg bg-[hsl(var(--muted))] p-0.5 font-semibold">
+                  <button type="button" :class="segmentClass(costBy === 'all')" @click="costBy = 'all'">{{ t('dash_pp_filter_all_short') }}</button>
+                  <button type="button" :class="segmentClass(costBy === 'shared')" @click="costBy = 'shared'">{{ t('dash_pp_short_shared_cap') }}</button>
+                  <button v-for="p in people" :key="p.employee_id" type="button" :class="segmentClass(costBy === String(p.employee_id))" @click="costBy = String(p.employee_id)">{{ p.name }}</button>
+                </div>
+              </div>
+              <MultiFilter v-model="costKinds" :label="t('dash_pp_kind')" :options="kindOptions" />
+              <MultiFilter v-model="costPayments" :label="t('dash_pp_payment')" :options="paymentOptions" />
+              <input v-model="costSearch" type="search" :placeholder="t('dash_pp_cost_search')" :class="inputClass" />
+            </div>
+            <div v-if="costTags.length" class="flex flex-wrap gap-1.5 text-xs">
+              <span v-for="tag in costTags" :key="tag.key" class="inline-flex items-center gap-1 rounded bg-[hsl(var(--muted))] px-1.5 py-0.5">
+                {{ tag.label }}
+                <button type="button" :aria-label="t('remove')" @click="tag.remove()"><X class="h-3 w-3" /></button>
+              </span>
+            </div>
+          </div>
+        </template>
+      </PersonSplitCard>
+
+      <Card>
+        <CardContent class="pt-6">
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <span aria-hidden="true" class="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-700 dark:bg-blue-950 dark:text-blue-300">{{ initial }}</span>
+              <div>
+                <h1 class="text-2xl font-bold">{{ person.name }}</h1>
+                <div class="text-[13px] text-[hsl(var(--muted-foreground))]">{{ t('dash_pp_overview', { year }) }}</div>
+              </div>
+            </div>
+            <div v-if="people.length > 1" class="inline-flex gap-0.5 rounded-lg bg-[hsl(var(--muted))] p-0.5 text-xs font-semibold">
+              <Link
+                v-for="p in people"
+                :key="p.employee_id"
+                :href="url(p.employee_id)"
+                :class="['rounded-md px-3 py-1', String(p.employee_id) === current ? 'bg-[hsl(var(--foreground))] text-[hsl(var(--background))]' : '']"
+              >{{ p.name }}</Link>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 items-start gap-6 md:grid-cols-3">
+            <div class="min-w-0">
+              <div :class="label">{{ t('dash_pp_worked_title') }}</div>
+              <div class="mb-2 mt-0.5 text-2xl font-bold tabular-nums">{{ formatCurrency(worked) }}</div>
+              <div class="mb-2 flex h-2.5 overflow-hidden rounded-full bg-[hsl(var(--muted))]">
+                <div v-for="p in workedParts" :key="p.key" :style="{ width: width(p.amount, worked), background: p.color }" />
+              </div>
+              <div v-for="p in workedParts" :key="p.key" class="flex justify-between gap-2 py-1 text-[13px]">
+                <span><span aria-hidden="true" class="mr-2 inline-block h-2.5 w-2.5 rounded-sm" :style="{ background: p.color }" />{{ p.label }}</span>
+                <span class="whitespace-nowrap tabular-nums">{{ formatCurrency(p.amount) }}</span>
+              </div>
+            </div>
+
+            <div class="min-w-0">
+              <div :class="label">{{ t('dash_pp_drawn_title') }}</div>
+              <div class="mb-2 mt-0.5 text-2xl font-bold tabular-nums">{{ formatCurrency(drawn) }}</div>
+              <div class="mb-2 flex h-2.5 overflow-hidden rounded-full bg-[hsl(var(--muted))]">
+                <div v-for="p in drawnParts" :key="p.key" :style="{ width: width(p.amount, drawn), background: p.color }" />
+              </div>
+              <div class="flex justify-between gap-2 py-1 text-[13px]">
+                <span><span aria-hidden="true" class="mr-2 inline-block h-2.5 w-2.5 rounded-sm" style="background: #2563eb" />{{ t('dash_pp_salary') }}</span>
+                <span class="whitespace-nowrap tabular-nums">{{ formatCurrency(salary) }}</span>
+              </div>
+              <div class="flex justify-between gap-2 py-1 text-xs text-[hsl(var(--muted-foreground))]">
+                <span class="pl-[18px]">{{ t('dash_pp_salary_paid') }}</span>
+                <span class="whitespace-nowrap tabular-nums">{{ formatCurrency(person.booked_salary) }}</span>
+              </div>
+              <div class="flex justify-between gap-2 py-1 text-[13px]">
+                <span><span aria-hidden="true" class="mr-2 inline-block h-2.5 w-2.5 rounded-sm" style="background: #93c5fd" />{{ t('dash_pp_other') }}</span>
+                <span class="whitespace-nowrap tabular-nums">{{ formatCurrency(ownCosts) }}</span>
+              </div>
+            </div>
+
+            <div class="min-w-0 rounded-lg border border-green-200 bg-green-50 px-3.5 py-3 dark:border-green-900 dark:bg-green-950/40">
+              <div :class="label">{{ t('dash_people_play') }}</div>
+              <div :class="['mb-2 mt-0.5 text-2xl font-bold tabular-nums', num(person.play) < 0 ? 'text-red-600 dark:text-red-400' : 'text-green-700 dark:text-green-400']">{{ formatCurrency(person.play) }}</div>
+              <div class="flex justify-between gap-2 py-1 text-[13px]">
+                <span>{{ t('dash_pp_worked_title') }}</span>
+                <span class="whitespace-nowrap tabular-nums">{{ formatCurrency(worked) }}</span>
+              </div>
+              <div class="flex justify-between gap-2 py-1 text-[13px]">
+                <span>− {{ t('dash_pp_shared_costs') }}</span>
+                <span class="whitespace-nowrap tabular-nums">{{ formatCurrency(person.shared_costs) }}</span>
+              </div>
+              <div class="flex justify-between gap-2 py-1 text-[13px]">
+                <span>− {{ t('dash_pp_drawn_title') }}</span>
+                <span class="whitespace-nowrap tabular-nums">{{ formatCurrency(drawn) }}</span>
+              </div>
+              <div v-if="num(person.settlements) !== 0" class="flex justify-between gap-2 py-1 text-[13px]">
+                <span>{{ num(person.settlements) < 0 ? '−' : '+' }} {{ t('dash_pp_settlements') }}</span>
+                <span class="whitespace-nowrap tabular-nums">{{ formatCurrency(Math.abs(num(person.settlements))) }}</span>
+              </div>
+              <div class="flex justify-between gap-2 border-t border-green-200 py-1 text-[13px] dark:border-green-900">
+                <strong>= {{ t('dash_people_play') }}</strong>
+                <strong class="whitespace-nowrap tabular-nums">{{ formatCurrency(person.play) }}</strong>
+              </div>
+              <div v-if="person.payout" class="mt-1 text-[11px] text-[hsl(var(--muted-foreground))]">
+                {{ t('dash_pp_payout', { amount: formatCurrency(person.payout.net ?? person.payout.gross ?? 0) }) }}
+              </div>
+            </div>
+          </div>
         </CardContent>
       </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>{{ t('dash_pp_drawn_title') }}</CardTitle>
-          <CardDescription>{{ t('dash_pp_drawn_desc', { name: person.name }) }}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div class="flex items-baseline justify-between">
-            <span>{{ t('dash_pp_drawn') }}</span>
-            <strong class="text-xl tabular-nums">{{ formatCurrency(person.drawn) }}</strong>
-          </div>
-          <dl class="mt-3 space-y-1 text-sm">
-            <div class="flex justify-between gap-2">
-              <dt class="inline-flex items-center gap-2"><span class="inline-block h-2.5 w-2.5 rounded-sm bg-blue-600" />{{ t('dash_pp_salary') }}</dt>
-              <dd class="tabular-nums">{{ formatCurrency(person.planned_items) }}</dd>
-            </div>
-            <div class="flex justify-between gap-2 pl-5 text-xs text-[hsl(var(--muted-foreground))]">
-              <dt>{{ t('dash_pp_salary_paid') }}</dt>
-              <dd class="tabular-nums">{{ formatCurrency(person.booked_salary) }}</dd>
-            </div>
-            <div class="flex justify-between gap-2">
-              <dt class="inline-flex items-center gap-2"><span class="inline-block h-2.5 w-2.5 rounded-sm bg-blue-300" />{{ t('dash_pp_other') }}</dt>
-              <dd class="tabular-nums">{{ formatCurrency(person.other_drawn) }}</dd>
-            </div>
-          </dl>
-        </CardContent>
-      </Card>
     </div>
-
-    <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3 dark:border-green-900 dark:bg-green-950/40">
-      <div>
-        <div class="font-semibold">{{ t('dash_people_play') }}</div>
-        <div class="text-xs text-[hsl(var(--muted-foreground))]">
-          {{ t('dash_pp_play_desc') }}
-          <template v-if="person.payout">{{ t('dash_person_payout', { amount: formatCurrency(person.payout.net ?? person.payout.gross ?? 0) }) }}</template>
-        </div>
-      </div>
-      <strong :class="['text-xl tabular-nums', num(person.play) < 0 ? 'text-red-600 dark:text-red-400' : 'text-green-700 dark:text-green-400']">{{ formatCurrency(person.play) }}</strong>
-    </div>
-
-    <Card class="mt-4">
-      <CardHeader>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>{{ t('dash_pp_jobs') }}</CardTitle>
-          <div class="inline-flex rounded-lg bg-[hsl(var(--muted))] p-0.5 text-xs font-semibold">
-            <button
-              v-for="s in ['all', 'working', 'invoiced', 'paid']"
-              :key="s"
-              type="button"
-              :class="['rounded-md px-3 py-1', state === s ? 'bg-[hsl(var(--foreground))] text-[hsl(var(--background))]' : '']"
-              @click="state = s"
-            >{{ t('dash_pp_state_' + s) }}</button>
-          </div>
-        </div>
-        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
-          <select v-model="period" :class="selectClass">
-            <option value="year">{{ t('dash_range_year_n', { year }) }}</option>
-            <option value="month">{{ t('dash_range_month') }}</option>
-          </select>
-          <select v-if="period === 'month'" v-model="monthPicked" :class="selectClass">
-            <option v-for="m in months" :key="m" :value="m">{{ m }}</option>
-          </select>
-          <select v-model="dateBy" :class="selectClass" :aria-label="t('dash_pp_date_by')">
-            <option value="invoiced">{{ t('dash_pp_date_by_invoice') }}</option>
-            <option value="paid">{{ t('dash_pp_date_by_payment') }}</option>
-          </select>
-          <select v-if="customers.length" v-model="customer" :class="selectClass">
-            <option value="">{{ t('dash_pp_all_customers') }}</option>
-            <option v-for="c in customers" :key="c" :value="c">{{ c }}</option>
-          </select>
-          <input v-model="search" type="search" :placeholder="t('dash_pp_search')" :class="[selectClass, 'min-w-40']" />
-          <label class="inline-flex items-center gap-1.5"><input v-model="overdueOnly" type="checkbox" class="rounded border-[hsl(var(--border))]" />{{ t('dash_overdue_only') }}</label>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead class="text-left text-xs text-[hsl(var(--muted-foreground))]">
-              <tr>
-                <th class="py-1 pr-2">{{ t('dash_col_job') }}</th>
-                <th class="py-1 pr-2">{{ t('dash_pp_col_state') }}</th>
-                <th class="py-1 pr-2">{{ t('dash_pp_col_invoiced_on') }}</th>
-                <th class="py-1 pr-2">{{ t('dash_pp_col_paid_on') }}</th>
-                <th class="py-1 pr-2 text-right">{{ t('dash_col_part') }}</th>
-                <th class="py-1 pr-2 text-right">{{ t('dash_pp_col_invoiced') }}</th>
-                <th class="py-1 pr-2 text-right">{{ t('dash_pp_col_paid') }}</th>
-                <th class="py-1 text-right">{{ t('dash_pp_col_open') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="job in jobs" :key="job.id" class="border-t border-[hsl(var(--border))]">
-                <td class="py-1.5 pr-2">
-                  <Link :href="`/projects/${job.id}/report`" class="hover:underline">{{ job.code }} {{ job.name }}</Link>
-                  <span v-if="job.customer" class="ml-1 text-xs text-[hsl(var(--muted-foreground))]">{{ job.customer }}</span>
-                  <span v-if="num(job.share) !== 100" class="ml-1 text-xs text-[hsl(var(--muted-foreground))]">{{ num(job.share) }} %</span>
-                </td>
-                <td class="py-1.5 pr-2"><span :class="['whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold', stateClass[job.state]]">{{ t('dash_pp_state_' + job.state) }}</span></td>
-                <td class="whitespace-nowrap py-1.5 pr-2 text-xs">{{ job.invoiced_on ? formatDate(job.invoiced_on) : '–' }}</td>
-                <td class="whitespace-nowrap py-1.5 pr-2 text-xs">{{ job.paid_on ? formatDate(job.paid_on) : '–' }}</td>
-                <td class="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">{{ formatCurrency(job.part) }}</td>
-                <td class="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">{{ num(job.invoiced) ? formatCurrency(job.invoiced) : '–' }}</td>
-                <td class="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums">{{ num(job.paid) ? formatCurrency(job.paid) : '–' }}</td>
-                <td class="whitespace-nowrap py-1.5 text-right tabular-nums">{{ num(job.open) ? formatCurrency(job.open) : '–' }}</td>
-              </tr>
-              <tr v-if="!jobs.length"><td colspan="8" class="py-2 text-xs text-[hsl(var(--muted-foreground))]">{{ t('dash_none') }}</td></tr>
-            </tbody>
-            <tfoot>
-              <tr class="border-t border-[hsl(var(--border))] font-semibold">
-                <td colspan="4" class="py-1.5">{{ t('total') }}</td>
-                <td class="py-1.5 pr-2 text-right tabular-nums">{{ formatCurrency(totals.part) }}</td>
-                <td class="py-1.5 pr-2 text-right tabular-nums">{{ formatCurrency(totals.invoiced) }}</td>
-                <td class="py-1.5 pr-2 text-right tabular-nums">{{ formatCurrency(totals.paid) }}</td>
-                <td class="py-1.5 text-right tabular-nums">{{ formatCurrency(totals.open) }}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-        <p class="mt-2 text-xs text-[hsl(var(--muted-foreground))]">{{ t('dash_pp_jobs_hint', { name: person.name }) }}</p>
-      </CardContent>
-    </Card>
   </AppLayout>
 </template>

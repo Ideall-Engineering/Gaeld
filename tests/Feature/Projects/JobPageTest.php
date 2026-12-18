@@ -177,6 +177,8 @@ class JobPageTest extends TestCase
         $this->assertSame([
             'open_part' => '0.00',
             'rest_part' => '0.00',
+            // The costs booked on the job, in the same key (person page).
+            'cost_part' => '150.00',
             'id' => $this->job->id,
             'code' => 'P26-01',
             'name' => 'Course city',

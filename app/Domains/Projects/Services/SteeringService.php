@@ -226,9 +226,14 @@ class SteeringService
             }
             $openParts = isset($openByJob[$project->id]) ? $this->split($openByJob[$project->id], $key) : [];
             $restParts = Money::isPositive($restInYear) ? $this->split($restInYear, $key) : [];
+            // The costs booked on the job in the year, in the same parts: the
+            // value is net of them, the person page shows them apart.
+            $costs = (string) ($booked[$project->id]['expenses'] ?? '0.00');
+            $costParts = Money::compare($costs, '0') !== 0 ? $this->split($costs, $key) : [];
             $entry = fn (string $employeeId, string $amount, string $part) => [
                 'open_part' => $openParts[$employeeId] ?? '0.00',
                 'rest_part' => $restParts[$employeeId] ?? '0.00',
+                'cost_part' => $costParts[$employeeId] ?? '0.00',
                 'id' => $project->id,
                 'code' => $project->code,
                 'name' => $project->name,

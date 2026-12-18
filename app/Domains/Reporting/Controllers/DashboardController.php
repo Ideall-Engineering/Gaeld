@@ -70,6 +70,7 @@ class DashboardController extends Controller
         if ($steering !== null) {
             // The jobs per person belong to the person page.
             $steering['people'] = array_map(fn (array $person) => Arr::except($person, ['jobs']), $steering['people']);
+            $steering = Arr::except($steering, ['work', 'costs']);
         }
 
         return Inertia::render('Dashboard', array_merge(Arr::except($metrics, self::DROPPED), [
@@ -109,8 +110,8 @@ class DashboardController extends Controller
     }
 
     /**
-     * One person on a page of their own: what they worked on, how much of it
-     * is invoiced and paid, and what they drew as salary or otherwise.
+     * One person on a page of their own: what everyone worked on and what
+     * costs each bears, and an overview of the person with their play.
      */
     public function person(
         Request $request,
@@ -122,8 +123,9 @@ class DashboardController extends Controller
         abort_unless(ProjectsModule::enabledFor($currentOrg->get()) && $request->user()->can('viewSteering', Project::class), 403);
 
         $year = $this->requestedYear($request) ?? (int) now()->year;
+        $steering = $steeringService->forYear($currentOrg->id(), $year);
         /** @var list<array<string, mixed>> $people */
-        $people = $steeringService->forYear($currentOrg->id(), $year)['people'];
+        $people = $steering['people'];
         $matches = array_values(array_filter($people, fn (array $p) => (string) $p['employee_id'] === $employee));
         abort_if($matches === [], 404);
         $person = $matches[0];
@@ -131,9 +133,11 @@ class DashboardController extends Controller
         return Inertia::render('Dashboard/Person', [
             'year' => $year,
             'currentYear' => (int) now()->year,
-            'person' => Arr::except($person, ['months']),
+            'person' => Arr::except($person, ['months', 'jobs']),
             'people' => array_map(fn (array $p) => ['employee_id' => $p['employee_id'], 'name' => $p['name']], $people),
-            'month' => $request->string('month')->match('/^\d{4}-\d{2}$/')->toString() ?: null,
+            // Every job by who worked on it, every cost by who bears it.
+            'work' => $steering['work'] ?? [],
+            'costs' => $steering['costs'] ?? [],
         ]);
     }
 
