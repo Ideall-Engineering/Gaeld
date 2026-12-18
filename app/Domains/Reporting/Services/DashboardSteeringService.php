@@ -562,7 +562,7 @@ class DashboardSteeringService
                 'kind' => 'acquisitions',
                 'label' => (string) $article->item,
                 'note' => $article->supplier,
-                'date' => $article->purchased_on?->toDateString(),
+                'date' => $article->purchased_on->toDateString(),
                 'payment' => $article->journal_entry_id !== null ? 'paid' : 'open',
                 'href' => '/projects/acquisitions?year='.$year,
                 'parts' => AcquisitionService::charges($article),
