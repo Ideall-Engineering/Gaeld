@@ -34,12 +34,14 @@ class GeneralCostsService
      *     lines: array<int, array{block_id: int, amount: string, at_jobs: string, at_people: array<string, string>, at_acquisitions: string, at_assets: string, in_block: string}>,
      *     blocks: array<int, string>,
      *     people: array<string, string>,
+     *     people_lines: list<array{employee_id: string, journal_entry_id: int, amount: string}>,
      *     general_elsewhere: string,
      * }
      *
      * lines: per block line, cost positive, where its parts count.
      * blocks: per block, what leaves it (jobs, people and acquisitions).
      * people: per person, the costs allocated to them, acquisitions aside.
+     * people_lines: the same, line by line, with the journal entry.
      * general_elsewhere: the net (income positive) of ALLG shares that count
      * in a block or at a person, to take off the internal job ALLG.
      */
@@ -65,7 +67,7 @@ class GeneralCostsService
             ->value('id');
         $general = $general !== null ? (int) $general : null;
 
-        $result = ['lines' => [], 'blocks' => [], 'people' => [], 'general_elsewhere' => '0.00'];
+        $result = ['lines' => [], 'blocks' => [], 'people' => [], 'people_lines' => [], 'general_elsewhere' => '0.00'];
         if ($to < $from) {
             return $result;
         }
@@ -155,6 +157,7 @@ class GeneralCostsService
                 if ($toPerson) {
                     $atPeople[$allocation->employee_id] = Money::add($atPeople[$allocation->employee_id] ?? '0.00', $part);
                     $result['people'][$allocation->employee_id] = Money::add($result['people'][$allocation->employee_id] ?? '0.00', $part);
+                    $result['people_lines'][] = ['employee_id' => (string) $allocation->employee_id, 'journal_entry_id' => (int) $line->journal_entry_id, 'amount' => $part];
                 }
                 if ($project === $general && ($block !== null || $toPerson)) {
                     $result['general_elsewhere'] = Money::add($result['general_elsewhere'], $isCost ? Money::negate($part) : $part);
