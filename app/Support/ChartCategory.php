@@ -6,15 +6,15 @@ namespace App\Support;
  * The categories the dashboard chart stacks its bars by, read from the
  * account number of Ideall's chart of accounts.
  *
- * Revenue: services and jobs (31xx, Dienstleistungserlöse), goods and
- * material (30xx, Warenverkauf), everything else such as financial income
- * (32xx) and other revenue (34xx). Expenses: wages and social costs (5xxx), rent and
+ * Revenue: jobs (30xx and 31xx: invoices are booked to 3000, services paid
+ * by bank to 3100), everything else such as financial income (32xx) and
+ * other revenue (34xx). Ideall sells no goods, so there is no material. Expenses: wages and social costs (5xxx), rent and
  * ancillary costs (6000 to 6019), IT and software (6030 to 6039), office
  * supplies (6040 and 6500), everything else.
  */
 final class ChartCategory
 {
-    public const REVENUE = ['jobs', 'material', 'other'];
+    public const REVENUE = ['jobs', 'other'];
 
     public const EXPENSES = ['wages', 'rent', 'it', 'office', 'other'];
 
@@ -25,12 +25,8 @@ final class ChartCategory
     {
         $code = (string) $code;
 
-        if (str_starts_with($code, '31')) {
+        if (preg_match('/^3[01]/', $code) === 1) {
             return 'jobs';
-        }
-
-        if (str_starts_with($code, '30')) {
-            return 'material';
         }
 
         return 'other';

@@ -11,8 +11,8 @@ class ChartCategoryTest extends TestCase
     {
         $this->assertSame('jobs', ChartCategory::revenue('3100'));
         $this->assertSame('jobs', ChartCategory::revenue('3199'));
-        $this->assertSame('material', ChartCategory::revenue('3000'));
-        $this->assertSame('other', ChartCategory::revenue('3200'), 'Financial income is not material.');
+        $this->assertSame('jobs', ChartCategory::revenue('3000'), 'Invoices are booked to 3000.');
+        $this->assertSame('other', ChartCategory::revenue('3200'), 'Financial income is not a job.');
         $this->assertSame('other', ChartCategory::revenue('3400'));
         $this->assertSame('other', ChartCategory::revenue('3600'));
         $this->assertSame('other', ChartCategory::revenue('6950'));

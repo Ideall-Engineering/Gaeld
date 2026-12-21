@@ -58,7 +58,7 @@ class InvoiceAccountingService
      *
      * For credit notes, debit/credit are reversed:
      *   Credit 1100 Accounts Receivable
-     *   Debit  3000 Revenue from Services
+     *   Debit  3000 Revenue from Services (or the organization's invoice revenue account)
      *   Debit  2200 VAT Output Tax
      *
      * Marks the invoice as Sent.
@@ -86,7 +86,7 @@ class InvoiceAccountingService
             $toLedger = fn (string $amount): string => Money::round(Money::multiply($amount, $rate));
 
             $ar = $this->ledgerQuery->resolveAccount($orgId, AccountCode::ACCOUNTS_RECEIVABLE);
-            $revenue = $this->ledgerQuery->resolveAccount($orgId, AccountCode::REVENUE);
+            $revenue = $this->ledgerQuery->resolveAccount($orgId, $invoice->organization->invoice_revenue_account_code ?: AccountCode::REVENUE);
 
             $lines = [];
 

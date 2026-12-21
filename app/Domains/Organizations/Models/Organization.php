@@ -52,6 +52,7 @@ use Illuminate\Support\Carbon;
  * @property bool $payroll_auto_run
  * @property string|null $payroll_auto_run_period
  * @property string|null $payroll_auto_post_period
+ * @property string|null $invoice_revenue_account_code
  * @property Carbon|null $suspended_at
  * @property string|null $suspended_reason
  * @property Carbon|null $deleted_at
@@ -70,6 +71,7 @@ class Organization extends Model
         'payroll_auto_run',
         'payroll_auto_run_period',
         'payroll_auto_post_period',
+        'invoice_revenue_account_code',
         'name',
         'legal_name',
         'address',

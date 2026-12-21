@@ -365,6 +365,34 @@ class InvoiceFlowTest extends TestCase
         $this->assertNull($duplicate->lines->first()->vat_rate_id);
     }
 
+    public function test_invoice_revenue_is_booked_to_the_organization_revenue_account(): void
+    {
+        $services = Account::create([
+            'organization_id' => $this->org->id,
+            'code' => '3100',
+            'name' => 'Services',
+            'type' => AccountType::Revenue->value,
+        ]);
+        $this->org->update(['invoice_revenue_account_code' => '3100']);
+
+        $invoice = app(FinalizeInvoiceAction::class)->execute($this->createInvoice());
+
+        $accounts = $invoice->journalEntry->lines()->where('credit', '>', 0)->pluck('account_id')->all();
+        $this->assertContains($services->id, $accounts);
+        $this->assertNotContains(Account::where('organization_id', $this->org->id)->where('code', '3000')->value('id'), $accounts);
+    }
+
+    public function test_invoice_settings_accept_only_a_revenue_account_of_the_organization(): void
+    {
+        $this->actAsOrg()->put('/settings/invoice', ['invoice_revenue_account_code' => '1020'])
+            ->assertSessionHasErrors('invoice_revenue_account_code');
+
+        $this->actAsOrg()->put('/settings/invoice', ['invoice_revenue_account_code' => '3000'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('3000', $this->org->fresh()->invoice_revenue_account_code);
+    }
+
     public function test_complete_invoice_flow(): void
     {
         // 1. Create invoice
