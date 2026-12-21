@@ -68,7 +68,9 @@ async function open(value) {
   detail.value = value
   writeUrl()
   await nextTick()
-  document.getElementById('dashboard-detail-' + value.split(':')[0])?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  // The tile details open right below the tiles: scroll only as far as needed so the tiles stay in view
+  const kind = value.split(':')[0]
+  document.getElementById('dashboard-detail-' + kind)?.scrollIntoView({ behavior: 'smooth', block: kind === 'people' ? 'start' : 'nearest' })
 }
 
 function closeDetail() {
@@ -217,6 +219,14 @@ const monthShown = computed(() => selectedMonth.value
       </template>
     </div>
 
+    <!-- Details of the tiles, right below them and only when opened -->
+    <div v-if="steering && detailKind === 'income'" id="dashboard-detail-income" class="mt-6 scroll-mt-4">
+      <ExpectedIncomeDetail :income="steering.income" :kind="detailArg" @close="closeDetail" />
+    </div>
+    <div v-if="steering?.expenses && detailKind === 'expenses'" id="dashboard-detail-expenses" class="mt-6 scroll-mt-4">
+      <ExpectedExpensesDetail :expenses="steering.expenses" :group="detailArg" @close="closeDetail" />
+    </div>
+
     <!-- Chart and month view -->
     <div class="mt-6">
       <RevenueExpenseChart
@@ -241,14 +251,6 @@ const monthShown = computed(() => selectedMonth.value
     <!-- Who earns how much and when; each person has a page of their own -->
     <div v-if="steering" id="dashboard-detail-people" class="mt-6 scroll-mt-4">
       <PeopleEarnings :people="steering.people" :result="result" :year="displayYear" />
-    </div>
-
-    <!-- Details of the tiles -->
-    <div v-if="steering && detailKind === 'income'" id="dashboard-detail-income" class="mt-6 scroll-mt-4">
-      <ExpectedIncomeDetail :income="steering.income" :kind="detailArg" @close="closeDetail" />
-    </div>
-    <div v-if="steering?.expenses && detailKind === 'expenses'" id="dashboard-detail-expenses" class="mt-6 scroll-mt-4">
-      <ExpectedExpensesDetail :expenses="steering.expenses" :group="detailArg" @close="closeDetail" />
     </div>
 
     <QuickReceiptButton />
