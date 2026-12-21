@@ -220,6 +220,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot drift between them.
 
 ### Fixed
+- **Depreciation booked ahead counts once:** a cost block no longer expects
+  what is already booked for a later day of the year, and the people bear it as
+  the year's result counts it. What a depreciation block still plans stays out
+  of the bank outlook.
+- **The bank outlook counts every bank account** the dashboard shows: accounts
+  1021 to 1029 without a bank account set up are included.
 - An invoice with a percentage discount could not be saved: the discount
   line was written before its amount was known.
 - Text lines on invoice PDFs no longer show zero quantities and amounts.

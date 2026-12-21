@@ -295,8 +295,9 @@ class SteeringService
             ->pluck('monthly_amount', 'account_id');
         $recurring = $this->recurring->forYear($organizationId, $year);
 
-        // What is booked on each block so far, less the part at customer jobs.
-        $actuals = array_column($this->plans->forYear($organizationId, $year)['groups'], 'actual', 'id');
+        // What is booked on each block in the year, less the part at customer
+        // jobs; booked ahead counts, as it does in the year's result.
+        $actuals = array_column($this->plans->forYear($organizationId, $year, Carbon::create($year, 12, 31))['groups'], 'actual', 'id');
 
         // Spec 012: the expenses still expected, beside the payments; not
         // worked out for the inner call that only fetches next year's.

@@ -58,6 +58,12 @@ class ExpectedExpensesService
     /** Groups of the short-term liabilities: what is owed and due soon. */
     private const SHORT_TERM_LIABILITIES = ['20', '21', '22', '23'];
 
+    /** Further bank accounts of the chart (a second bank, Wise), as the dashboard counts them. */
+    private const FURTHER_BANK_CODES = ['1021', '1022', '1023', '1024', '1025', '1026', '1027', '1028', '1029'];
+
+    /** Depreciation accounts: a cost that never leaves the bank. */
+    private const DEPRECIATION_PREFIX = '68';
+
     /** The VAT accounts: what they owe is listed by quarter. */
     private const VAT_ACCOUNTS = [AccountCode::VAT_OUTPUT, AccountCode::VAT_PAYABLE_AFC, AccountCode::VAT_ACQUISITION_TAX_PAYABLE];
 
@@ -96,7 +102,7 @@ class ExpectedExpensesService
             ...$this->planned($organizationId, $year, $today),
         ];
         if ($year >= $current) {
-            $rows = [...$rows, ...$this->blockRests($organizationId, $year, $today, $rows)];
+            $rows = [...$rows, ...$this->blockRests($organizationId, $year, $rows)];
         }
         if ($year === $current) {
             $rows = [...$rows, ...$this->liabilities($organizationId, $today)];
@@ -114,7 +120,9 @@ class ExpectedExpensesService
             if ($row['in_result']) {
                 $total = Money::add($total, $row['amount']);
             }
-            $cash = Money::add($cash, $row['gross']);
+            if ($row['cash'] ?? true) {
+                $cash = Money::add($cash, $row['gross']);
+            }
         }
 
         return [
@@ -196,6 +204,12 @@ class ExpectedExpensesService
                     $costs[$key] = Money::add($costs[$key], $row['amount']);
                     $category = ChartCategory::expense($row['account'] ?? null, $row['source'] ?? null);
                     $costsBy[$key][$category] = Money::add($costsBy[$key][$category], $row['amount']);
+                }
+                if (! ($row['cash'] ?? true)) {
+                    // Depreciation: a cost, but no payment.
+                    continue;
+                }
+                if ($row['in_result']) {
                     // Input VAT comes back with the quarter's settlement.
                     $addVat($key, Money::negate(Money::subtract($row['gross'], $row['amount'])));
                 }
@@ -475,12 +489,14 @@ class ExpectedExpensesService
 
     /**
      * What each cost block still plans beyond what is booked and what the
-     * other rows on its accounts already expect; undated.
+     * other rows on its accounts already expect; undated. Booked is the whole
+     * year, as in the year's result: what is booked ahead (depreciation on 31
+     * December) is no longer expected.
      *
      * @param  list<array<string, mixed>>  $rows
      * @return list<array<string, mixed>>
      */
-    private function blockRests(string $organizationId, int $year, Carbon $today, array $rows): array
+    private function blockRests(string $organizationId, int $year, array $rows): array
     {
         $expected = [];
         foreach ($rows as $row) {
@@ -493,13 +509,19 @@ class ExpectedExpensesService
         }
 
         $rests = [];
-        foreach ($this->plans->forYear($organizationId, $year, $today)['groups'] as $group) {
+        foreach ($this->plans->forYear($organizationId, $year, Carbon::create($year, 12, 31))['groups'] as $group) {
             $covered = array_reduce($group['accounts'], fn (string $sum, array $a) => Money::add($sum, $expected[$a['code']] ?? '0.00'), '0.00');
             // Spent is spent: what counts at jobs, people or acquisitions is
             // paid too, so it uses up the plan as well (2026-11-01).
             $rest = Money::subtract(Money::subtract((string) $group['rest'], (string) $group['customer_projects']), $covered);
             if (Money::isPositive($rest)) {
-                $rests[] = [...$this->row(null, 'block', $group['name'], null, $rest, $rest, link: '/projects/plan?year='.$year), 'block' => $group['id']];
+                $depreciation = $group['accounts'] !== []
+                    && array_filter($group['accounts'], fn (array $a) => ! str_starts_with((string) $a['code'], self::DEPRECIATION_PREFIX)) === [];
+                $rests[] = [
+                    ...$this->row(null, 'block', $group['name'], null, $rest, $rest, link: '/projects/plan?year='.$year),
+                    'block' => $group['id'],
+                    'cash' => ! $depreciation,
+                ];
             }
         }
 
@@ -589,17 +611,25 @@ class ExpectedExpensesService
     }
 
     /**
-     * What the active bank accounts hold on a day in the ledger.
+     * What the active bank accounts hold on a day in the ledger, with the
+     * further bank accounts of the chart no bank account is set up for: the
+     * dashboard counts those in its balance too.
      */
     public function bankBalance(string $organizationId, Carbon $today): string
     {
         $balance = '0.00';
-        $accounts = BankAccount::withoutGlobalScopes()
+        $linked = BankAccount::withoutGlobalScopes()
             ->where('organization_id', $organizationId)
-            ->where('is_active', true)
             ->whereNotNull('account_id')
-            ->pluck('account_id')
-            ->unique();
+            ->get(['account_id', 'is_active']);
+        $further = Account::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->where('type', AccountType::Asset->value)
+            ->where('is_active', true)
+            ->whereIn('code', self::FURTHER_BANK_CODES)
+            ->whereNotIn('id', $linked->pluck('account_id')->all())
+            ->pluck('id');
+        $accounts = $linked->where('is_active', true)->pluck('account_id')->merge($further)->unique();
         foreach ($accounts as $accountId) {
             $balance = Money::add($balance, $this->ledger->accountBalance((int) $accountId, null, $today->toDateString()));
         }

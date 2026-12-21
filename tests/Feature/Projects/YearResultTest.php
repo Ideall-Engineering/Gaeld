@@ -12,6 +12,7 @@ use App\Domains\Payroll\Models\DeductionRate;
 use App\Domains\Payroll\Models\Employee;
 use App\Domains\Projects\Enums\ProjectStatus;
 use App\Domains\Projects\Models\Acquisition;
+use App\Domains\Projects\Models\BudgetGroup;
 use App\Domains\Projects\Models\PlannedExpense;
 use App\Domains\Projects\Models\ProjectShare;
 use App\Domains\Projects\Models\SteeringItem;
@@ -222,6 +223,62 @@ class YearResultTest extends TestCase
         $data = app(ExpectedExpensesService::class)->forYear($this->organization->id, 2026);
 
         $this->assertSame([], collect($data['rows'])->where('source', 'liability')->all());
+    }
+
+    public function test_depreciation_booked_ahead_is_not_expected_again(): void
+    {
+        $equipment = $this->makeAccount('1500', 'Equipment', AccountType::Asset);
+        $depreciation = $this->makeAccount('6800', 'Depreciation', AccountType::Expense);
+        $this->block('Depreciation', '500.00', $depreciation);
+        // A plan item names Anna, so she bears the block.
+        SteeringItem::create(['organization_id' => $this->organization->id, 'year' => 2026, 'employee_id' => $this->anna->id, 'label' => 'Salary', 'amount' => '0.00']);
+        $this->postSimpleEntry('2026-12-31', 'DEP', '400.00', $depreciation, $equipment);
+
+        $steering = app(SteeringService::class)->forYear($this->organization->id, 2026);
+        $result = $steering['year_result'];
+
+        // 400 booked for the end of the year, 100 of the plan left: 500, once.
+        $this->assertSame('400.00', $result['booked_expenses']);
+        $this->assertSame('100.00', $result['expected_expenses']);
+        $this->assertSame('-500.00', $result['profit_before']);
+        // Anna bears what the result counts, no more and no less.
+        $this->assertSame('-500.00', $result['play']);
+        $this->assertSame('0.00', $result['profit_after']);
+        // Depreciation never leaves the bank, nor does it bring VAT back.
+        $this->assertSame('5000.00', $result['bank_end']);
+        $this->assertSame('0.00', $steering['expected_expenses']['cash_total']);
+    }
+
+    public function test_the_rest_of_other_blocks_still_leaves_the_bank(): void
+    {
+        $this->block('Premises', '300.00', $this->expense);
+
+        $result = app(SteeringService::class)->forYear($this->organization->id, 2026)['year_result'];
+
+        $this->assertSame('300.00', $result['expected_expenses']);
+        $this->assertSame('4700.00', $result['bank_end']);
+    }
+
+    public function test_the_bank_outlook_counts_further_bank_accounts_of_the_chart(): void
+    {
+        $wise = $this->makeAccount('1021', 'Wise', AccountType::Asset);
+        $closed = $this->makeAccount('1022', 'Closed', AccountType::Asset);
+        BankAccount::create(['uuid' => (string) Str::uuid(), 'organization_id' => $this->organization->id, 'account_id' => $closed->id, 'name' => 'Closed', 'currency' => 'CHF', 'is_active' => false]);
+        $this->postSimpleEntry('2026-01-01', 'OPENING-WISE', '600.00', $wise, $this->equity);
+        $this->postSimpleEntry('2026-01-01', 'OPENING-CLOSED', '70.00', $closed, $this->equity);
+
+        $steering = app(SteeringService::class)->forYear($this->organization->id, 2026);
+
+        // Wise has no bank account set up but counts; a closed one does not.
+        $this->assertSame('5600.00', $steering['outlook']['bank_today']);
+        $this->assertSame('5600.00', $steering['year_result']['opening_bank']);
+        $this->assertSame('5600.00', $steering['year_result']['bank_end']);
+    }
+
+    private function block(string $name, string $plan, Account $account): void
+    {
+        BudgetGroup::create(['organization_id' => $this->organization->id, 'year' => 2026, 'name' => $name, 'kind' => 'running', 'plan_amount' => $plan])
+            ->accounts()->sync([$account->id]);
     }
 
     /**
