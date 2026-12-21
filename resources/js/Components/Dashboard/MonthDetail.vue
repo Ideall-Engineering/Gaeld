@@ -57,7 +57,7 @@ function sum(list) {
 // The chart categories, as the server names them; the fallback keeps the
 // filter working against an older payload.
 const categories = computed(() => {
-  const by = data.value?.categories ?? { revenue: ['jobs', 'material', 'other'], expenses: ['wages', 'rent', 'other'] }
+  const by = data.value?.categories ?? { revenue: ['jobs', 'other'], expenses: ['wages', 'rent', 'it', 'office', 'other'] }
   return [
     ...by.revenue.map((key) => ({ side: 'revenue', key })),
     ...by.expenses.map((key) => ({ side: 'expenses', key })),

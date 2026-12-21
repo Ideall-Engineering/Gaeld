@@ -119,7 +119,7 @@ class DashboardOverviewTest extends TestCase
         $this->actAsOrg()->get('/dashboard?year=2026')
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->has('chartMonths.0.revenue_by', 3)
+                ->has('chartMonths.0.revenue_by', 2)
                 ->has('chartMonths.0.expenses_by', 5)
                 ->where('chartMonths.0.revenue_by.other', '0.00')
                 ->where('chartMonths.0.expenses_by.wages', '0.00'));

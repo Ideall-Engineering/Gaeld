@@ -5,7 +5,6 @@
  */
 export const chartCategories = [
   { key: 'jobs', side: 'revenue', color: '#166534', light: 'rgba(22,101,52,0.18)' },
-  { key: 'material', side: 'revenue', color: '#22c55e', light: 'rgba(34,197,94,0.18)' },
   { key: 'other', side: 'revenue', color: '#86efac', light: 'rgba(134,239,172,0.25)' },
   { key: 'wages', side: 'expenses', color: '#991b1b', light: 'rgba(153,27,27,0.18)' },
   { key: 'rent', side: 'expenses', color: '#ea580c', light: 'rgba(234,88,12,0.18)' },
