@@ -194,7 +194,7 @@ class DashboardOverviewTest extends TestCase
                 ->where('work.1.shared', false)
                 ->has('work.1.parts', 1)
                 ->where("work.1.parts.{$ben->id}", '600.00')
-                ->has('costs', 2)
+                ->has('costs', 3)
                 // What payroll still expects, October to December, each their own.
                 ->where('costs.0.kind', 'wages')
                 ->where('costs.0.wage', 'salary')
@@ -203,11 +203,14 @@ class DashboardOverviewTest extends TestCase
                 ->where("costs.0.parts.{$anna->id}", '18000.00')
                 ->where("costs.0.parts.{$ben->id}", '18000.00')
                 ->where('costs.0.total', '36000.00')
-                ->where('costs.1.label', 'Laptop')
-                ->where('costs.1.kind', 'acquisitions')
-                ->where('costs.1.payment', 'open')
-                ->where('costs.1.shared', false)
-                ->where("costs.1.parts.{$anna->id}", '300.00')
+                // With the statutory employer contributions on them.
+                ->where('costs.1.kind', 'wages')
+                ->where('costs.1.wage', 'social')
+                ->where('costs.2.label', 'Laptop')
+                ->where('costs.2.kind', 'acquisitions')
+                ->where('costs.2.payment', 'open')
+                ->where('costs.2.shared', false)
+                ->where("costs.2.parts.{$anna->id}", '300.00')
                 // Worked less shared costs less drawn is the steering's play;
                 // the salaries listed with the costs leave it as it is.
                 ->where('person.worked', '1000.00')
