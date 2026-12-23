@@ -4,6 +4,7 @@ import { Link, router } from '@inertiajs/vue3'
 import AppLayout from '@/Components/AppLayout.vue'
 import Card from '@/Components/UI/Card.vue'
 import CardContent from '@/Components/UI/CardContent.vue'
+import FirmCompareCard from '@/Components/Dashboard/FirmCompareCard.vue'
 import MultiFilter from '@/Components/Dashboard/MultiFilter.vue'
 import PersonSplitCard from '@/Components/Dashboard/PersonSplitCard.vue'
 import { useFormatters } from '@/lib/useFormatters'
@@ -12,7 +13,7 @@ import { ArrowLeft, X } from 'lucide-vue-next'
 
 /**
  * One person on a page of their own, for the year taken over from the
- * dashboard: what everyone worked on, what costs each bears, and an
+ * dashboard: the firm's income against its expenses, what everyone worked on, what costs each bears, and an
  * overview of the person with their play.
  */
 const props = defineProps({
@@ -25,7 +26,7 @@ const props = defineProps({
 })
 
 const { t } = useTranslations()
-const { formatCurrency } = useFormatters()
+const { formatCurrency, intlMonthName } = useFormatters()
 
 function num(value) {
   const n = Number(value)
@@ -52,7 +53,7 @@ const current = computed(() => String(props.person.employee_id))
 
 // Colours: light for what is shared, darker per person.
 const EARNED = { shared: '#86efac', people: ['#16a34a', '#166534', '#0d9488', '#4d7c0f'] }
-const SPENT = { shared: '#fca5a5', people: ['#dc2626', '#7f1d1d', '#ea580c', '#be123c'] }
+const SPENT = { wages: '#450a0a', shared: '#fca5a5', people: ['#dc2626', '#7f1d1d', '#ea580c', '#be123c'] }
 
 function day(date) {
   if (!date) return ''
@@ -129,14 +130,14 @@ function jobItem(j) {
   }
 }
 
-const workGroups = computed(() => [
+const groupWork = (list) => [
   {
     key: 'shared',
     label: t('dash_pp_work_shared'),
     short: t('dash_pp_short_shared'),
     desc: t(props.people.length === 2 ? 'dash_pp_work_shared_desc_two' : 'dash_pp_work_shared_desc'),
     color: EARNED.shared,
-    items: jobs.value.filter((j) => j.shared).map(jobItem),
+    items: list.filter((j) => j.shared).map(jobItem),
   },
   ...props.people.map((p, i) => ({
     key: String(p.employee_id),
@@ -144,9 +145,10 @@ const workGroups = computed(() => [
     short: p.name,
     desc: t('dash_pp_work_by_desc', { name: p.name }),
     color: EARNED.people[i % EARNED.people.length],
-    items: jobs.value.filter((j) => !j.shared && onlyOwner(j.parts) === String(p.employee_id)).map(jobItem),
+    items: list.filter((j) => !j.shared && onlyOwner(j.parts) === String(p.employee_id)).map(jobItem),
   })),
-])
+]
+const workGroups = computed(() => groupWork(jobs.value))
 
 // ── Ausgaben: wer trägt was ──────────────────────────────────────────
 
@@ -155,13 +157,38 @@ const costKinds = ref([])
 const costPayments = ref([])
 const costSearch = ref('')
 
-const kindOptions = computed(() => ['jobs', 'acquisitions', 'running', 'assigned'].map((v) => ({ value: v, label: t('dash_pp_kind_' + v) })))
+const kindOptions = computed(() => ['wages', 'jobs', 'acquisitions', 'running', 'assigned'].map((v) => ({ value: v, label: t('dash_pp_kind_' + v) })))
 const paymentOptions = computed(() => ['open', 'paid', 'expected'].map((v) => ({ value: v, label: t('dash_pp_payment_' + v) })))
+
+/** "Januar bis November", or the months one by one when some are missing. */
+function monthSpan(months) {
+  const first = months[0]
+  const last = months[months.length - 1]
+  if (months.length > 2 && last - first === months.length - 1) {
+    return t('dash_pp_wages_span', { from: intlMonthName(first - 1), to: intlMonthName(last - 1) })
+  }
+  return months.map((m) => intlMonthName(m - 1)).join(', ')
+}
+
+function wageLabel(c) {
+  if (c.wage === 'social') return t('dash_pp_wages_social')
+  return t(c.thirteenth ? 'dash_pp_wages_salary_13' : 'dash_pp_wages_salary', { months: monthSpan(c.months) })
+}
+
+const allCosts = computed(() => props.costs.map((c) => (c.kind === 'wages' ? { ...c, label: wageLabel(c) } : c)))
+
+/** Salaries are each person's own: a person filter leaves only their part. */
+function costsBy(list, by) {
+  if (by === 'all') return list
+  return list.flatMap((c) => {
+    if (c.kind !== 'wages') return matchesFrom(c.parts, c.shared, by) ? [c] : []
+    return num(c.parts[by]) !== 0 ? [{ ...c, parts: { [by]: c.parts[by] }, total: c.parts[by] }] : []
+  })
+}
 
 const costItems = computed(() => {
   const q = costSearch.value.trim().toLowerCase()
-  return props.costs
-    .filter((c) => matchesFrom(c.parts, c.shared, costBy.value))
+  return costsBy(allCosts.value, costBy.value)
     .filter((c) => !costKinds.value.length || costKinds.value.includes(c.kind))
     .filter((c) => !costPayments.value.length || costPayments.value.includes(c.payment))
     .filter((c) => !q || [c.label, c.note].filter(Boolean).join(' ').toLowerCase().includes(q))
@@ -169,10 +196,14 @@ const costItems = computed(() => {
 
 function costItem(c) {
   const notes = [t('dash_pp_kind_one_' + c.kind)]
+  if (c.kind === 'wages') {
+    if (c.wage === 'social') notes.push(monthSpan(c.months))
+    if (c.payment === 'expected' && c.date) notes.push(t('dash_pp_due_on', { date: day(c.date) }))
+  }
   if (c.shared) notes.push(split(c.parts))
   if (c.note) notes.push(c.note)
-  if (c.date) notes.push(t('dash_pp_receipt_on', { date: day(c.date) }))
-  if (c.payment === 'expected') notes.push(t('dash_pp_still_expected'))
+  if (c.date && c.kind !== 'wages') notes.push(t('dash_pp_receipt_on', { date: day(c.date) }))
+  if (c.payment === 'expected' && c.kind !== 'wages') notes.push(t('dash_pp_still_expected'))
   return {
     key: c.key,
     label: c.label,
@@ -185,14 +216,22 @@ function costItem(c) {
   }
 }
 
-const costGroups = computed(() => [
+const groupCosts = (list) => [
+  {
+    key: 'wages',
+    label: t('dash_pp_cost_wages'),
+    short: t('dash_pp_kind_wages'),
+    desc: t('dash_pp_cost_wages_desc'),
+    color: SPENT.wages,
+    items: list.filter((c) => c.kind === 'wages').map(costItem),
+  },
   {
     key: 'shared',
     label: t('dash_pp_cost_shared'),
     short: t('dash_pp_short_shared'),
     desc: t('dash_pp_cost_shared_desc'),
     color: SPENT.shared,
-    items: costItems.value.filter((c) => c.shared).map(costItem),
+    items: list.filter((c) => c.shared).map(costItem),
   },
   ...props.people.map((p, i) => ({
     key: String(p.employee_id),
@@ -200,9 +239,20 @@ const costGroups = computed(() => [
     short: p.name,
     desc: t('dash_pp_cost_by_desc', { name: p.name }),
     color: SPENT.people[i % SPENT.people.length],
-    items: costItems.value.filter((c) => !c.shared && onlyOwner(c.parts) === String(p.employee_id)).map(costItem),
+    items: list.filter((c) => c.kind !== 'wages' && !c.shared && onlyOwner(c.parts) === String(p.employee_id)).map(costItem),
   })),
-])
+]
+const costGroups = computed(() => groupCosts(costItems.value))
+
+// ── Firma gesamt: the same rows without any filter ───────────────────
+
+const firmIncome = computed(() => groupWork(props.work))
+const firmExpenses = computed(() => groupCosts(allCosts.value))
+const workCard = ref(null)
+const costCard = ref(null)
+function jump(side, key) {
+  (side === 'income' ? workCard : costCard).value?.reveal(key)
+}
 
 // Active filters as tags with × to remove.
 function tags(defs) {
@@ -255,7 +305,10 @@ const label = 'text-xs font-semibold uppercase tracking-wide text-[hsl(var(--mut
     </div>
 
     <div class="flex flex-col gap-5">
+      <FirmCompareCard :period="period" :income="firmIncome" :expenses="firmExpenses" @select="jump" />
+
       <PersonSplitCard
+        ref="workCard"
         :title="t('dash_pp_work_title')"
         :period="period"
         :total-label="t('dash_pp_work_total')"
@@ -290,6 +343,7 @@ const label = 'text-xs font-semibold uppercase tracking-wide text-[hsl(var(--mut
       </PersonSplitCard>
 
       <PersonSplitCard
+        ref="costCard"
         :title="t('dash_pp_cost_title')"
         :period="period"
         :total-label="t('dash_pp_cost_total')"

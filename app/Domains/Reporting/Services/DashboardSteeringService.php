@@ -8,6 +8,7 @@ use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Services\AcquisitionService;
 use App\Domains\Projects\Services\GeneralCostsService;
+use App\Domains\Projects\Services\SalaryCostsService;
 use App\Domains\Projects\Services\SteeringService;
 use App\Support\ChartCategory;
 use App\Support\Money;
@@ -38,6 +39,7 @@ class DashboardSteeringService
     public function __construct(
         private readonly SteeringService $steering,
         private readonly GeneralCostsService $generalCosts,
+        private readonly SalaryCostsService $salaryCosts,
     ) {}
 
     /**
@@ -46,7 +48,7 @@ class DashboardSteeringService
     public function forYear(string $organizationId, int $year): array
     {
         return Cache::tags(["org:{$organizationId}:dashboard"])->remember(
-            "dashboard_steering:v3:{$organizationId}:{$year}",
+            "dashboard_steering:v4:{$organizationId}:{$year}",
             300,
             fn () => $this->compute($organizationId, $year),
         );
@@ -76,9 +78,10 @@ class DashboardSteeringService
             'result' => $this->result($data['year_result'] ?? null),
             'people' => $people,
             // The person page: every job by who worked on it, every cost by
-            // who bears it.
+            // who bears it. Salaries are added here only: the people draw
+            // them, so they are no part of the costs taken off above.
             'work' => $this->work($people),
-            'costs' => $costs,
+            'costs' => [...$this->wages($organizationId, $year, $data), ...$costs],
             'forecast' => array_map(fn (array $m) => [
                 'key' => (string) $m['key'],
                 'income' => (string) $m['income'],
@@ -489,6 +492,40 @@ class DashboardSteeringService
         usort($out, fn (array $a, array $b) => [$b['invoiced_on'] ?? '', $a['code']] <=> [$a['invoiced_on'] ?? '', $b['code']]);
 
         return $out;
+    }
+
+    /**
+     * The salaries and employer contributions of the year, each person's
+     * own, booked and still expected. The page words the label from the
+     * months, since the figures are cached for every language.
+     *
+     * @param  array<string, mixed>  $data  result of {@see SteeringService::forYear()}
+     * @return list<array<string, mixed>>
+     */
+    private function wages(string $organizationId, int $year, array $data): array
+    {
+        $blockAccounts = [];
+        foreach ($data['blocks'] ?? [] as $block) {
+            foreach ($block['accounts'] ?? [] as $account) {
+                $blockAccounts[] = (string) $account['code'];
+            }
+        }
+
+        return array_map(fn (array $group) => [
+            'key' => 'wages-'.$group['kind'].($group['booked'] ? '' : '-expected'),
+            'kind' => 'wages',
+            'wage' => $group['kind'],
+            'label' => '',
+            'note' => null,
+            'months' => $group['months'],
+            'thirteenth' => $group['thirteenth'],
+            'date' => $group['date'],
+            'payment' => $group['booked'] ? 'paid' : 'expected',
+            'href' => '/payroll/salary-slips',
+            'parts' => $group['parts'],
+            'total' => array_reduce($group['parts'], fn (string $sum, string $part) => Money::add($sum, $part), '0.00'),
+            'shared' => false,
+        ], $this->salaryCosts->forYear($organizationId, $year, $data['expected_expenses']['rows'] ?? [], $blockAccounts));
     }
 
     /**
