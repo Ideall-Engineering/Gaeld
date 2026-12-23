@@ -277,6 +277,46 @@ class ExpectedExpensesService
     }
 
     /**
+     * The accounts a salary slip is posted on (PostPayrollAction), with the
+     * amount on each: the salary (gross first, then a reimbursed allowance)
+     * and the employer's contributions. A rate set for one person wins over
+     * the organization's rate of the same code.
+     *
+     * @return \Closure(SalarySlip): array{salary: array<array-key, string>, employer: array<array-key, string>}
+     */
+    public function slipAccounts(string $organizationId): \Closure
+    {
+        $organization = Organization::find($organizationId);
+        $salaryAccount = $organization->payroll_salary_account_code ?? AccountCode::SALARIES;
+        $reimbursementAccount = $organization->payroll_reimbursement_account_code ?? AccountCode::GENERAL_EXPENSE;
+        $contributionAccounts = [];
+        DeductionRate::withoutGlobalScopes()
+            ->where('organization_id', $organizationId)
+            ->orderByRaw('employee_id IS NOT NULL')
+            ->get(['employee_id', 'code', 'expense_account_code'])
+            ->each(function (DeductionRate $rate) use (&$contributionAccounts): void {
+                $contributionAccounts[$rate->employee_id ?? ''][$rate->code] = $rate->expense_account_code;
+            });
+
+        return function (SalarySlip $slip) use ($salaryAccount, $reimbursementAccount, $contributionAccounts): array {
+            $salary = [$salaryAccount => Money::add((string) $slip->gross_salary, '0')];
+            $reimbursement = (string) (((array) $slip->adjustments)['reimbursement_amount'] ?? '0');
+            if (Money::isPositive($reimbursement)) {
+                $salary[$reimbursementAccount] = Money::add($salary[$reimbursementAccount] ?? '0.00', $reimbursement);
+            }
+            $employer = [];
+            foreach (self::employerContributions((array) $slip->deductions) as $code => $amount) {
+                $account = $contributionAccounts[$slip->employee_id][$code]
+                    ?? $contributionAccounts[''][$code]
+                    ?? AccountCode::SOCIAL_CHARGES_EMPLOYER;
+                $employer[$account] = Money::add($employer[$account] ?? '0.00', $amount);
+            }
+
+            return ['salary' => $salary, 'employer' => $employer];
+        };
+    }
+
+    /**
      * One row per person and month without a counted slip, and per month one
      * row of employer contributions for each account they are booked on.
      *
@@ -292,19 +332,7 @@ class ExpectedExpensesService
             ->map(fn (SalarySlip $s) => "{$s->employee_id}-{$s->period_month}")
             ->flip();
 
-        // The accounts the posting would use (PostPayrollAction): a rate set
-        // for one person wins over the organization's rate of the same code.
-        $organization = Organization::find($organizationId);
-        $salaryAccount = $organization->payroll_salary_account_code ?? AccountCode::SALARIES;
-        $reimbursementAccount = $organization->payroll_reimbursement_account_code ?? AccountCode::GENERAL_EXPENSE;
-        $contributionAccounts = [];
-        DeductionRate::withoutGlobalScopes()
-            ->where('organization_id', $organizationId)
-            ->orderByRaw('employee_id IS NOT NULL')
-            ->get(['employee_id', 'code', 'expense_account_code'])
-            ->each(function (DeductionRate $rate) use (&$contributionAccounts): void {
-                $contributionAccounts[$rate->employee_id ?? ''][$rate->code] = $rate->expense_account_code;
-            });
+        $accountsOf = $this->slipAccounts($organizationId);
 
         $rows = [];
         for ($month = $fromMonth; $month <= 12; $month++) {
@@ -315,28 +343,21 @@ class ExpectedExpensesService
                     continue;
                 }
                 $cost = self::slipCost((string) $slip->gross_salary, (array) $slip->deductions, (array) $slip->adjustments);
-                $personEmployer = '0.00';
-                foreach (self::employerContributions((array) $slip->deductions) as $code => $amount) {
-                    $account = $contributionAccounts[$slip->employee_id][$code]
-                        ?? $contributionAccounts[''][$code]
-                        ?? AccountCode::SOCIAL_CHARGES_EMPLOYER;
+                $accounts = $accountsOf($slip);
+                foreach ($accounts['employer'] as $account => $amount) {
                     $employer[$account] = Money::add($employer[$account] ?? '0.00', $amount);
-                    $personEmployer = Money::add($personEmployer, $amount);
                 }
                 $snapshot = (array) $slip->employee_snapshot;
-                $accounts = [$salaryAccount => Money::add((string) $slip->gross_salary, '0')];
-                $reimbursement = (string) (((array) $slip->adjustments)['reimbursement_amount'] ?? '0');
-                if (Money::isPositive($reimbursement)) {
-                    $accounts[$reimbursementAccount] = Money::add($accounts[$reimbursementAccount] ?? '0.00', $reimbursement);
-                }
                 $rows[] = [
-                    ...$this->row($date, 'salary', trim(($snapshot['first_name'] ?? '').' '.($snapshot['last_name'] ?? '')), $salaryAccount, $cost['salary'], $cost['salary'],
+                    ...$this->row($date, 'salary', trim(($snapshot['first_name'] ?? '').' '.($snapshot['last_name'] ?? '')), (string) array_key_first($accounts['salary']), $cost['salary'], $cost['salary'],
                         link: '/payroll/employees/'.$slip->employee_id, month: $month),
                     // The allowance is posted on its own account; the person
                     // and their employer part feed the steering per person.
-                    'accounts' => $accounts,
+                    'accounts' => $accounts['salary'],
                     'employee_id' => $slip->employee_id,
-                    'employer' => $personEmployer,
+                    'employer' => $cost['employer'],
+                    'employer_accounts' => $accounts['employer'],
+                    'thirteenth' => Money::isPositive((string) (((array) $slip->adjustments)['thirteenth_salary'] ?? '0')),
                 ];
             }
             ksort($employer);

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { Link } from '@inertiajs/vue3'
 import Card from '@/Components/UI/Card.vue'
 import CardContent from '@/Components/UI/CardContent.vue'
@@ -37,6 +37,15 @@ function toggle(key) {
   next.has(key) ? next.delete(key) : next.add(key)
   open.value = next
 }
+
+/** Opens a row and scrolls to it: the firm card on top jumps here. */
+const rowEls = new Map()
+async function reveal(key) {
+  open.value = new Set([...open.value, key])
+  await nextTick()
+  rowEls.get(key)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+defineExpose({ reveal })
 
 const rows = computed(() => props.groups.map((g) => {
   const parts = {}
@@ -99,6 +108,7 @@ function colClass(id) {
 
           <template v-for="r in rows" :key="r.key">
             <button
+              :ref="(el) => (el ? rowEls.set(r.key, el) : rowEls.delete(r.key))"
               type="button"
               class="grid w-full items-stretch border-b border-[hsl(var(--muted))] text-left"
               :style="{ gridTemplateColumns: columns }"

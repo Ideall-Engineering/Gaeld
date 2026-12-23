@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **The person page compares the whole firm's income and expenses:** two bars
+  on the same scale, split like the cards below, with the result; a click on a
+  part jumps to its row. Salaries and employer contributions are now a row of
+  their own under the expenses, by person, booked and still expected.
 - **Descriptions of posted entries can be sharpened where the rest is locked:**
   the description of an entry and of its lines can be changed even in a
   settled VAT quarter, on corrections and reversals, on entries from invoices,

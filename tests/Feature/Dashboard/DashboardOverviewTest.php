@@ -2,16 +2,22 @@
 
 namespace Tests\Feature\Dashboard;
 
+use App\Domains\Accounting\Constants\AccountCode;
 use App\Domains\Contacts\Models\Contact;
 use App\Domains\Invoicing\Models\Invoice;
 use App\Domains\Invoicing\Models\InvoicePayment;
+use App\Domains\Payroll\Models\DeductionRate;
 use App\Domains\Payroll\Models\Employee;
+use App\Domains\Payroll\Models\SalarySlip;
 use App\Domains\Projects\Enums\ProjectStatus;
 use App\Domains\Projects\Models\Acquisition;
 use App\Domains\Projects\Models\InvoiceProject;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Models\ProjectShare;
+use App\Domains\Projects\Services\ExpectedExpensesService;
+use App\Domains\Projects\Services\SalaryCostsService;
 use App\Support\ChartCategory;
+use App\Support\Money;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Inertia\Testing\AssertableInertia;
@@ -188,18 +194,69 @@ class DashboardOverviewTest extends TestCase
                 ->where('work.1.shared', false)
                 ->has('work.1.parts', 1)
                 ->where("work.1.parts.{$ben->id}", '600.00')
-                ->has('costs', 1)
-                ->where('costs.0.label', 'Laptop')
-                ->where('costs.0.kind', 'acquisitions')
-                ->where('costs.0.payment', 'open')
-                ->where('costs.0.shared', false)
-                ->where("costs.0.parts.{$anna->id}", '300.00')
-                // Worked less shared costs less drawn is the steering's play.
+                ->has('costs', 3)
+                // What payroll still expects, October to December, each their own.
+                ->where('costs.0.kind', 'wages')
+                ->where('costs.0.wage', 'salary')
+                ->where('costs.0.payment', 'expected')
+                ->where('costs.0.months', [10, 11, 12])
+                ->where("costs.0.parts.{$anna->id}", '18000.00')
+                ->where("costs.0.parts.{$ben->id}", '18000.00')
+                ->where('costs.0.total', '36000.00')
+                // With the statutory employer contributions on them.
+                ->where('costs.1.kind', 'wages')
+                ->where('costs.1.wage', 'social')
+                ->where('costs.2.label', 'Laptop')
+                ->where('costs.2.kind', 'acquisitions')
+                ->where('costs.2.payment', 'open')
+                ->where('costs.2.shared', false)
+                ->where("costs.2.parts.{$anna->id}", '300.00')
+                // Worked less shared costs less drawn is the steering's play;
+                // the salaries listed with the costs leave it as it is.
                 ->where('person.worked', '1000.00')
                 ->where('person.shared_costs', '0.00')
                 ->where('person.own_costs', '300.00')
                 ->where('person.planned_items', '0.00')
                 ->where('person.play', '700.00'));
+    }
+
+    public function test_salaries_are_listed_booked_and_expected_without_what_a_cost_block_carries(): void
+    {
+        $anna = Employee::factory()->for($this->organization)->create(['has_thirteenth_salary' => true, 'expense_allowance' => '200.00']);
+        DeductionRate::create(['organization_id' => $this->organization->id, 'name' => 'AHV', 'code' => 'avs_employer', 'rate' => '5.0000', 'type' => 'employer', 'is_active' => true]);
+        foreach ([8, 9, 10, 11] as $month) {
+            SalarySlip::create([
+                'organization_id' => $this->organization->id,
+                'employee_id' => $anna->id,
+                'period_month' => $month,
+                'period_year' => 2026,
+                'gross_salary' => '6000.00',
+                'net_salary' => '5700.00',
+                // November is a draft: still expected.
+                'booked_externally' => $month !== 11,
+                'deductions' => ['avs_employer' => '300.00', 'total_employer' => '300.00'],
+                'adjustments' => ['reimbursement_amount' => '200.00'],
+            ]);
+        }
+        $rows = app(ExpectedExpensesService::class)->forYear($this->organization->id, 2026)['rows'];
+        $wages = fn (array $blockAccounts) => collect(app(SalaryCostsService::class)->forYear($this->organization->id, 2026, $rows, $blockAccounts))
+            ->keyBy(fn (array $group) => $group['kind'].($group['booked'] ? '' : '-expected'));
+
+        $all = $wages([]);
+        $this->assertSame([8, 9, 10], $all['salary']['months']);
+        $this->assertSame([$anna->id => '18600.00'], $all['salary']['parts']);
+        $this->assertSame([$anna->id => '900.00'], $all['social']['parts']);
+        $this->assertFalse($all['salary']['thirteenth']);
+        $this->assertSame([11, 12], $all['salary-expected']['months']);
+        $this->assertTrue($all['salary-expected']['thirteenth']);
+        $this->assertSame('2026-11-25', $all['salary-expected']['date']);
+
+        // Everything expected adds up to what the outlook expects.
+        $expected = collect($rows)->whereIn('source', ['salary', 'social'])->reduce(fn (string $sum, array $row) => Money::add($sum, $row['amount']), '0.00');
+        $this->assertSame($expected, Money::add($all['salary-expected']['parts'][$anna->id], $all['social-expected']['parts'][$anna->id]));
+
+        // The allowance is posted on an account of a cost block: it counts there.
+        $this->assertSame([$anna->id => '18000.00'], $wages([AccountCode::GENERAL_EXPENSE])['salary']['parts']);
     }
 
     public function test_an_unknown_person_is_not_found(): void
