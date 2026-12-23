@@ -51,7 +51,7 @@ const resultNote = computed(() => (incomeTotal.value > 0 && result.value >= 0
   ? t('dash_pp_firm_result_left', { pct: Math.round((result.value / incomeTotal.value) * 100) })
   : t('dash_pp_firm_result_desc')))
 
-const grid = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[110px_minmax(0,1fr)_150px]'
+const grid = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[110px_minmax(0,1fr)_180px]'
 </script>
 
 <template>
